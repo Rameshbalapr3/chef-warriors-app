@@ -1,0 +1,35 @@
+# Supabase Local Development Configuration
+project_id = "chef-warriors-customer-app"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "chefwarriors://auth-callback"
+additional_redirect_urls = ["exp://localhost:8081/--/auth-callback", "chefwarriors://**"]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+enable_signup = true
+
+[auth.email]
+enabled = true
+double_confirm_changes = true
+# Local CLI development only; configure email confirmation in hosted Supabase Auth dashboard for production
+enable_confirmations = false
+
+[storage]
+enabled = true
+file_size_limit = "10MiB"
