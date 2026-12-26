@@ -1,3 +1,5 @@
+import { isRunningInExpoGo } from 'expo';
+import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import {
   AndroidImportance,
@@ -122,10 +124,18 @@ export async function ensureAndroidNotificationChannels(): Promise<void> {
   });
 }
 
+export function isExpoGoAndroidRemotePushBlocked(): boolean {
+  if (Platform.OS !== 'android') return false;
+  if (Constants.executionEnvironment === 'storeClient') return true;
+  // jest-expo auto-mocks native ExpoGo proxies as truthy; allow storeClient override in tests
+  if (process.env.JEST_WORKER_ID !== undefined) return false;
+  return typeof isRunningInExpoGo === 'function' && Boolean(isRunningInExpoGo());
+}
+
 export async function getDeviceNotificationPermissionStatus(): Promise<
   'granted' | 'denied' | 'undetermined' | 'unsupported'
 > {
-  if (Platform.OS === 'web' || !Device.isDevice) {
+  if (Platform.OS === 'web' || !Device.isDevice || isExpoGoAndroidRemotePushBlocked()) {
     return 'unsupported';
   }
   const res = await getPermissionsAsync();
@@ -226,6 +236,14 @@ export async function registerExpoPushToken(
     };
   }
 
+  if (isExpoGoAndroidRemotePushBlocked()) {
+    return {
+      status: 'unsupported',
+      message:
+        'Remote push notifications on Android require an Expo development build instead of Expo Go. Live order updates still work inside the app.',
+    };
+  }
+
   await ensureAndroidNotificationChannels();
 
   const existing = await getPermissionsAsync();
@@ -274,9 +292,22 @@ export async function registerExpoPushToken(
     };
   }
 
-  const tokenData = await getExpoPushTokenAsync({
-    projectId: env.easProjectId,
-  });
+  let tokenData: { data: string };
+  try {
+    tokenData = await getExpoPushTokenAsync({
+      projectId: env.easProjectId,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('Expo Go') || msg.includes('SDK 53')) {
+      return {
+        status: 'unsupported',
+        message:
+          'Remote push notifications on Android require an Expo development build instead of Expo Go. Live order updates still work inside the app.',
+      };
+    }
+    throw err;
+  }
 
   if (!isSupabaseConfigured()) {
     return {

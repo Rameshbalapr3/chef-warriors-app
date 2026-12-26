@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 
 import { env } from '@/lib/env';
@@ -28,7 +28,9 @@ export function TrackingMap({
       ? { latitude: driverLocation.latitude, longitude: driverLocation.longitude }
       : destinationCoords ?? restaurantCoords ?? null;
 
-  if (!center) {
+  const androidMapsMissingKey = Platform.OS === 'android' && !env.googleMapsApiKey;
+
+  if (!center || androidMapsMissingKey) {
     return (
       <View
         style={[

@@ -1,5 +1,7 @@
 import type { Session, User } from '@supabase/supabase-js';
+import * as Linking from 'expo-linking';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { fetchProfile, signOut as authSignOut } from '@/services/authService';
@@ -81,6 +83,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       subscription.subscription.unsubscribe();
     };
   }, [configured, loadProfile]);
+
+  // Handle native auth deep links (email confirmation & password recovery via custom scheme)
+  useEffect(() => {
+    if (!configured || Platform.OS === 'web') return;
+
+    const handleAuthDeepLink = async (url: string | null) => {
+      if (!url) return;
+      try {
+        const hashPart = url.includes('#') ? url.split('#')[1] ?? '' : '';
+        const queryPart = url.includes('?') ? (url.split('?')[1] ?? '').split('#')[0] ?? '' : '';
+        const params = new URLSearchParams(hashPart || queryPart);
+
+        const code = params.get('code');
+        if (code) {
+          await supabase.auth.exchangeCodeForSession(code);
+          return;
+        }
+
+        const accessToken = params.get('access_token');
+        const refreshToken = params.get('refresh_token');
+        if (accessToken && refreshToken) {
+          const type = params.get('type');
+          await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+          if (type === 'recovery') {
+            setIsPasswordRecovery(true);
+          }
+        }
+      } catch {
+        // Ignore unrelated deep links cleanly
+      }
+    };
+
+    void Linking.getInitialURL()
+      .then((initialUrl) => handleAuthDeepLink(initialUrl))
+      .catch(() => {});
+
+    const urlSub = Linking.addEventListener('url', ({ url }) => {
+      void handleAuthDeepLink(url);
+    });
+
+    return () => {
+      urlSub.remove();
+    };
+  }, [configured]);
 
   const refreshProfile = useCallback(async () => {
     if (session?.user?.id) {

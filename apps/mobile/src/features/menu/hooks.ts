@@ -23,6 +23,8 @@ export const menuQueryKeys = {
  * Subscribes to Supabase Realtime catalog changes so Admin updates
  * (availability, prices, variants, add-ons, categories) reflect immediately in Customer App.
  */
+let menuRealtimeSeq = 0;
+
 export function useMenuRealtimeSync() {
   const qc = useQueryClient();
 
@@ -37,7 +39,7 @@ export function useMenuRealtimeSync() {
     };
 
     const channel = supabase
-      .channel('customer-menu-sync')
+      .channel(`customer-menu-sync-${++menuRealtimeSeq}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'restaurant_settings' },

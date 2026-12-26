@@ -32,6 +32,8 @@ const EMPTY_STATS: DashboardStats = {
   totalCodOrders: 0,
 };
 
+let dashboardChannelSeq = 0;
+
 export default function AdminDashboardPage() {
   const { staffProfile } = useAdminAuth();
   const [stats, setStats] = useState<DashboardStats>(EMPTY_STATS);
@@ -80,7 +82,7 @@ export default function AdminDashboardPage() {
 
     const supabase = getSupabaseBrowserClient();
     const channel = supabase
-      .channel('admin-dashboard-orders')
+      .channel(`admin-dashboard-orders-${++dashboardChannelSeq}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'orders' },

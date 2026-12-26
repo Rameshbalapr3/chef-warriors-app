@@ -191,6 +191,16 @@ export default function CheckoutScreen() {
       setSubmitError('Online payment will be enabled in the next phase. Please select Cash on Delivery.');
       return;
     }
+    if (paymentOptions?.cod_enabled === false) {
+      setSubmitError(
+        paymentOptions.cod_max_order_paise != null &&
+          totals &&
+          totals.total_paise > paymentOptions.cod_max_order_paise
+          ? `Cash on Delivery is available up to ${formatPaise(paymentOptions.cod_max_order_paise, currency)}.`
+          : 'Cash on Delivery is currently disabled by the restaurant.',
+      );
+      return;
+    }
 
     submitLockRef.current = true;
     setIsPlacingOrder(true);
@@ -466,7 +476,11 @@ export default function CheckoutScreen() {
             <Text style={[styles.payTitle, { color: colors.text }]}>Cash on Delivery (COD)</Text>
             <Text style={[styles.paySub, { color: colors.textSecondary }]}>
               {paymentOptions?.cod_enabled === false
-                ? 'Cash on Delivery is unavailable for this order'
+                ? paymentOptions.cod_max_order_paise != null &&
+                  totals &&
+                  totals.total_paise > paymentOptions.cod_max_order_paise
+                  ? `Cash on Delivery is available up to ${formatPaise(paymentOptions.cod_max_order_paise, currency)}`
+                  : 'Cash on Delivery is currently disabled by the restaurant'
                 : 'Pay upon delivery after server-verified order confirmation'}
             </Text>
           </View>

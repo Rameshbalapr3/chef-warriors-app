@@ -13,6 +13,9 @@
     },
     "android": {
       "package": "com.chefwarriors.customer.placeholder",
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#FFF1E6",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -36,11 +39,28 @@
         }
       ],
       "expo-secure-store",
-      "expo-notifications"
+      [
+        "expo-notifications",
+        {
+          "color": "#C2410C",
+          "defaultChannel": "orders"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "aea7e5d6-f437-4703-9e5a-cb63946ac76a"
+      }
+    },
+    "owner": "techgiqnovas-team"
   }
 }

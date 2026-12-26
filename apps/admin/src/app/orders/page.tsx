@@ -28,6 +28,8 @@ import {
 } from '@/services/adminOrderService';
 import type { AdminOrder, OrderStatus, OrderStatusHistoryEntry } from '@/types/admin';
 
+let ordersChannelSeq = 0;
+
 export default function OrdersManagementPage() {
   const { staffProfile } = useAdminAuth();
 
@@ -36,6 +38,7 @@ export default function OrdersManagementPage() {
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +60,13 @@ export default function OrdersManagementPage() {
   } | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
   const loadOrders = useCallback(
     async (reset = true) => {
       if (reset) {
@@ -67,7 +77,7 @@ export default function OrdersManagementPage() {
         const res = await fetchAdminOrdersPage({
           statusFilter,
           dateFilter,
-          searchQuery,
+          searchQuery: debouncedSearchQuery,
           offset: nextOffset,
           limit: ADMIN_ORDERS_PAGE_SIZE,
         });
@@ -80,7 +90,7 @@ export default function OrdersManagementPage() {
         setLoadingMore(false);
       }
     },
-    [dateFilter, orders.length, searchQuery, statusFilter],
+    [dateFilter, debouncedSearchQuery, orders.length, statusFilter],
   );
 
   useEffect(() => {
@@ -88,14 +98,14 @@ export default function OrdersManagementPage() {
     setLoading(true);
     void loadOrders(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [staffProfile, statusFilter, dateFilter, searchQuery]);
+  }, [staffProfile, statusFilter, dateFilter, debouncedSearchQuery]);
 
   useEffect(() => {
     if (!staffProfile || !isAdminSupabaseConfigured()) return;
 
     const supabase = getSupabaseBrowserClient();
     const channel = supabase
-      .channel('admin-orders-management')
+      .channel(`admin-orders-management-${++ordersChannelSeq}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'orders' },

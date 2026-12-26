@@ -3,6 +3,8 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 
+let orderRealtimeSeq = 0;
+
 /**
  * Refreshes order data when a screen mounts or the app returns to foreground.
  */
@@ -46,7 +48,7 @@ export function useCustomerOrdersRealtime(userId: string | undefined, onRefresh:
     if (!userId || !isSupabaseConfigured()) return;
 
     const channel = supabase
-      .channel(`customer-orders-${userId}`)
+      .channel(`customer-orders-${userId}-${++orderRealtimeSeq}`)
       .on(
         'postgres_changes',
         {
@@ -92,7 +94,7 @@ export function useOrderDetailRealtime(
     if (!orderId || !userId || !isSupabaseConfigured()) return;
 
     const channel = supabase
-      .channel(`order-tracking-${orderId}`)
+      .channel(`order-tracking-${orderId}-${++orderRealtimeSeq}`)
       .on(
         'postgres_changes',
         {

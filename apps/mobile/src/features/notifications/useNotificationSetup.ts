@@ -8,6 +8,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import {
   buildAuthProtectedNotificationRoute,
   handlePushTokenRefresh,
+  isExpoGoAndroidRemotePushBlocked,
   parseOrderNotificationTarget,
   registerExpoPushToken,
 } from '@/services/notificationsService';
@@ -30,18 +31,23 @@ export function useNotificationSetup() {
     void registerExpoPushToken(userId, { promptIfNeeded: false }).catch(() => {});
   }, [userId, orderNotificationsEnabled]);
 
-  // Listen for OS push token rotation
+  // Listen for OS push token rotation (skip in Expo Go on Android where SDK 53+ blocks push token listeners)
   useEffect(() => {
-    if (!userId || Platform.OS === 'web') return;
+    if (!userId || Platform.OS === 'web' || isExpoGoAndroidRemotePushBlocked()) return;
 
-    const tokenSub = Notifications.addPushTokenListener((tokenObj) => {
-      const nextToken = typeof tokenObj?.data === 'string' ? tokenObj.data : '';
-      if (!nextToken) return;
-      void handlePushTokenRefresh({ userId, newToken: nextToken }).catch(() => {});
-    });
+    let tokenSub: { remove: () => void } | null = null;
+    try {
+      tokenSub = Notifications.addPushTokenListener((tokenObj) => {
+        const nextToken = typeof tokenObj?.data === 'string' ? tokenObj.data : '';
+        if (!nextToken) return;
+        void handlePushTokenRefresh({ userId, newToken: nextToken }).catch(() => {});
+      });
+    } catch {
+      return;
+    }
 
     return () => {
-      tokenSub.remove();
+      tokenSub?.remove();
     };
   }, [userId]);
 

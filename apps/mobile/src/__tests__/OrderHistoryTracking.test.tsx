@@ -412,5 +412,27 @@ describe('Customer Order History, Details & Live Tracking', () => {
     const rejectedView = await render(wrapScreen(<TrackingScreen />));
     await waitFor(() => expect(rejectedView.getAllByText('Rejected').length).toBeGreaterThanOrEqual(1));
     expect(rejectedView.getAllByText(/Kitchen closed unexpectedly/).length).toBeGreaterThanOrEqual(1);
+    await rejectedView.unmount();
+  });
+
+  it('assigns unique Supabase Realtime channel topics across remounts so re-subscribing never collides with a closing channel', async () => {
+    jest.spyOn(orderService, 'fetchOrdersPage').mockResolvedValue({
+      orders: [activeOrder],
+      hasMore: false,
+    });
+
+    const firstMount = await render(wrapScreen(<OrdersScreen />));
+    await waitFor(() => expect(supabase.channel).toHaveBeenCalledTimes(1));
+    const firstTopic = (supabase.channel as jest.Mock).mock.calls[0][0] as string;
+    await firstMount.unmount();
+
+    const secondMount = await render(wrapScreen(<OrdersScreen />));
+    await waitFor(() => expect(supabase.channel).toHaveBeenCalledTimes(2));
+    const secondTopic = (supabase.channel as jest.Mock).mock.calls[1][0] as string;
+    await secondMount.unmount();
+
+    expect(firstTopic).toMatch(/^customer-orders-user-1-\d+$/);
+    expect(secondTopic).toMatch(/^customer-orders-user-1-\d+$/);
+    expect(secondTopic).not.toBe(firstTopic);
   });
 });
