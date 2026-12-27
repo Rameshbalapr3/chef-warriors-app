@@ -44,15 +44,8 @@ export default function AdminLoginPage() {
   };
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 20,
-      }}>
-      <div className="card" style={{ width: '100%', maxWidth: 420, padding: 28 }}>
+    <div className="admin-login-wrap">
+      <div className="card admin-login-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
           <ChefHat size={24} color="var(--primary)" />
           <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>Chef Warriors Staff</h1>

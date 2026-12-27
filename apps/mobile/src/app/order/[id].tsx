@@ -8,6 +8,7 @@ import { AppButton } from '@/components/ui/AppButton';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
+import { StatusPill } from '@/components/ui/StatusPill';
 import { useAuth } from '@/features/auth/AuthContext';
 import { RequireAuth } from '@/features/auth/RequireAuth';
 import {
@@ -21,7 +22,7 @@ import { formatPaise } from '@/lib/money';
 import { registerExpoPushToken } from '@/services/notificationsService';
 import { fetchOrderDetail } from '@/services/orderService';
 import { useUiStore } from '@/store/uiStore';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
 export default function OrderDetailScreen() {
@@ -92,13 +93,6 @@ export default function OrderDetailScreen() {
   }
 
   const statusMeta = ORDER_STATUS_META[order.status];
-  const badgePalette = {
-    info: { bg: colors.primarySoft, text: colors.primary },
-    warning: { bg: colors.warningSoft, text: colors.warning },
-    success: { bg: colors.successSoft, text: colors.success },
-    danger: { bg: colors.dangerSoft, text: colors.danger },
-  }[statusMeta.tone];
-
   const addressParts = [
     order.address_snapshot.address_line.replace(/\n+/g, ', '),
     order.address_snapshot.landmark,
@@ -115,6 +109,8 @@ export default function OrderDetailScreen() {
   return (
     <ScreenContainer
       scrollable
+      edges={['left', 'right', 'bottom']}
+      contentStyle={styles.scrollContent}
       refreshControl={
         <RefreshControl
           refreshing={detailQuery.isRefetching}
@@ -125,10 +121,13 @@ export default function OrderDetailScreen() {
       {confirmed === '1' ? (
         <View
           style={[
-            styles.confirmBanner,
+            styles.confirmCard,
+            AppShadows.sm,
             { backgroundColor: colors.successSoft, borderColor: colors.success },
           ]}>
-          <Ionicons name="checkmark-circle" size={24} color={colors.success} />
+          <View style={[styles.confirmRing, { backgroundColor: colors.surface }]}>
+            <Ionicons name="checkmark-circle" size={34} color={colors.success} />
+          </View>
           <View style={styles.confirmCopy}>
             <Text style={[styles.confirmTitle, { color: colors.text }]}>
               Order Confirmed!
@@ -141,27 +140,38 @@ export default function OrderDetailScreen() {
       ) : null}
 
       {/* Header Summary */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
         <View style={styles.headerTopRow}>
           <Text style={[styles.orderNumber, { color: colors.text }]}>{order.order_number}</Text>
-          <View style={[styles.statusBadge, { backgroundColor: badgePalette.bg }]}>
-            <Text style={[styles.statusBadgeText, { color: badgePalette.text }]}>
-              {statusMeta.label}
+          <StatusPill label={statusMeta.label} tone={statusMeta.tone} showDot={active} />
+        </View>
+        <Text style={[styles.orderIdText, { color: colors.textMuted }]}>Order ID: {order.id}</Text>
+        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+        <View style={styles.metaRow}>
+          <Ionicons name="calendar-outline" size={15} color={colors.textMuted} />
+          <Text style={[styles.meta, { color: colors.textSecondary }]}>
+            Placed on {new Date(order.placed_at).toLocaleString()}
+          </Text>
+        </View>
+        <View style={styles.metaRow}>
+          <Ionicons name="wallet-outline" size={15} color={colors.textMuted} />
+          <Text style={[styles.meta, { color: colors.textSecondary }]}>
+            Payment: {PAYMENT_METHOD_LABELS[order.payment_method]} •{' '}
+            {PAYMENT_STATUS_LABELS[order.payment_status]}
+          </Text>
+        </View>
+        {order.notes ? (
+          <View style={[styles.notePill, { backgroundColor: colors.surfaceTint }]}>
+            <Ionicons name="chatbox-ellipses-outline" size={14} color={colors.textMuted} />
+            <Text style={[styles.meta, { color: colors.textSecondary }]}>
+              Order note: &ldquo;{order.notes}&rdquo;
             </Text>
           </View>
-        </View>
-        <Text style={[styles.meta, { color: colors.textMuted }]}>Order ID: {order.id}</Text>
-        <Text style={[styles.meta, { color: colors.textSecondary }]}>
-          Placed on {new Date(order.placed_at).toLocaleString()}
-        </Text>
-        <Text style={[styles.meta, { color: colors.textSecondary }]}>
-          Payment: {PAYMENT_METHOD_LABELS[order.payment_method]} •{' '}
-          {PAYMENT_STATUS_LABELS[order.payment_status]}
-        </Text>
-        {order.notes ? (
-          <Text style={[styles.meta, { color: colors.textMuted }]}>
-            Order note: &ldquo;{order.notes}&rdquo;
-          </Text>
         ) : null}
         {order.cancellation_reason || order.rejection_reason ? (
           <View
@@ -169,6 +179,7 @@ export default function OrderDetailScreen() {
               styles.reasonBox,
               { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
             ]}>
+            <Ionicons name="alert-circle" size={16} color={colors.danger} />
             <Text style={[styles.reasonText, { color: colors.danger }]}>
               Reason: {order.rejection_reason ?? order.cancellation_reason}
             </Text>
@@ -179,6 +190,7 @@ export default function OrderDetailScreen() {
       <View style={styles.ctaGroup}>
         <AppButton
           title={active ? 'Track Live Status' : 'View Status Timeline'}
+          leftIcon="navigate-outline"
           onPress={() => router.push({ pathname: '/tracking/[id]', params: { id: order.id } })}
         />
         <AppButton
@@ -189,13 +201,29 @@ export default function OrderDetailScreen() {
       </View>
 
       {/* Items Snapshot */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Ordered Items</Text>
-        {(order.order_items ?? []).map((item) => (
-          <View key={item.id} style={styles.itemRow}>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.titleWithIcon}>
+          <View style={[styles.sectionIcon, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="fast-food" size={16} color={colors.primary} />
+          </View>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>Ordered Items</Text>
+        </View>
+
+        {(order.order_items ?? []).map((item, idx) => (
+          <View
+            key={item.id}
+            style={[
+              styles.itemRow,
+              idx > 0 ? { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth } : null,
+            ]}>
             <View style={styles.itemCopy}>
               <View style={styles.itemTitleRow}>
-                <DietaryBadge label={item.dietary_label} />
+                <DietaryBadge label={item.dietary_label} size="sm" />
                 <Text style={[styles.itemName, { color: colors.text }]}>
                   {item.quantity} × {item.product_name}
                 </Text>
@@ -224,9 +252,19 @@ export default function OrderDetailScreen() {
       </View>
 
       {/* Address Snapshot */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Delivery Address</Text>
-        <Text style={[styles.meta, { color: colors.text }]}>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.titleWithIcon}>
+          <View style={[styles.sectionIcon, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="location" size={16} color={colors.primary} />
+          </View>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>Delivery Address</Text>
+        </View>
+        <Text style={[styles.recipientMeta, { color: colors.text }]}>
           {order.address_snapshot.label ? `${order.address_snapshot.label} • ` : ''}
           {order.address_snapshot.recipient_name} ({order.address_snapshot.phone})
         </Text>
@@ -241,13 +279,24 @@ export default function OrderDetailScreen() {
       </View>
 
       {/* Receipt Breakdown */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Payment Summary</Text>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.titleWithIcon}>
+          <View style={[styles.sectionIcon, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="receipt" size={16} color={colors.primary} />
+          </View>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>Payment Summary</Text>
+        </View>
         <SummaryRow label="Subtotal" value={formatPaise(order.subtotal_paise, order.currency)} />
         {order.discount_paise > 0 ? (
           <SummaryRow
             label={`Discount${order.coupon_code ? ` (${order.coupon_code})` : ''}`}
             value={`-${formatPaise(order.discount_paise, order.currency)}`}
+            highlight
           />
         ) : null}
         <SummaryRow
@@ -257,6 +306,7 @@ export default function OrderDetailScreen() {
               ? 'FREE'
               : formatPaise(order.delivery_fee_paise, order.currency)
           }
+          highlight={order.delivery_fee_paise === 0}
         />
         {order.packaging_fee_paise > 0 ? (
           <SummaryRow
@@ -274,14 +324,31 @@ export default function OrderDetailScreen() {
       </View>
 
       {/* Complete Order Status History */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Order Status History</Text>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.titleWithIcon}>
+          <View style={[styles.sectionIcon, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="time" size={16} color={colors.primary} />
+          </View>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>Order Status History</Text>
+        </View>
+
         {history.length > 0 ? (
-          history.map((entry) => {
+          history.map((entry, idx) => {
             const entryMeta = ORDER_STATUS_META[entry.new_status];
+            const isLast = idx === history.length - 1;
             return (
               <View key={entry.id} style={styles.historyRow}>
-                <Ionicons name="time-outline" size={16} color={colors.primary} />
+                <View style={styles.timelineRail}>
+                  <View style={[styles.timelineDot, { backgroundColor: colors.primary }]} />
+                  {!isLast ? (
+                    <View style={[styles.timelineLine, { backgroundColor: colors.borderStrong }]} />
+                  ) : null}
+                </View>
                 <View style={styles.historyCopy}>
                   <Text style={[styles.historyStatus, { color: colors.text }]}>
                     {entryMeta?.label ?? entry.new_status}
@@ -300,7 +367,9 @@ export default function OrderDetailScreen() {
           })
         ) : (
           <View style={styles.historyRow}>
-            <Ionicons name="time-outline" size={16} color={colors.primary} />
+            <View style={styles.timelineRail}>
+              <View style={[styles.timelineDot, { backgroundColor: colors.primary }]} />
+            </View>
             <View style={styles.historyCopy}>
               <Text style={[styles.historyStatus, { color: colors.text }]}>
                 {statusMeta.label}
@@ -320,91 +389,157 @@ function SummaryRow({
   label,
   value,
   bold = false,
+  highlight = false,
 }: {
   label: string;
   value: string;
   bold?: boolean;
+  highlight?: boolean;
 }) {
   const { colors } = useAppTheme();
   return (
     <View style={styles.summaryRow}>
-      <Text style={[bold ? styles.boldText : styles.meta, { color: colors.textSecondary }]}>
+      <Text
+        style={[
+          bold ? styles.boldLabel : styles.meta,
+          { color: bold ? colors.text : colors.textSecondary },
+        ]}>
         {label}
       </Text>
-      <Text style={[bold ? styles.boldText : styles.meta, { color: colors.text }]}>{value}</Text>
+      <Text
+        style={[
+          bold ? styles.boldValue : styles.metaValue,
+          { color: highlight ? colors.success : colors.text },
+        ]}>
+        {value}
+      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  confirmBanner: {
+  scrollContent: {
+    paddingTop: AppSpacing.md,
+    paddingBottom: AppSpacing.xxl,
+    gap: AppSpacing.md,
+  },
+  confirmCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: AppSpacing.md,
     padding: AppSpacing.lg,
-    borderRadius: AppRadius.lg,
+    borderRadius: AppRadius.xl,
     borderWidth: 1,
   },
+  confirmRing: {
+    width: 48,
+    height: 48,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   confirmCopy: { flex: 1, gap: 2 },
-  confirmTitle: { ...AppTypography.h3 },
+  confirmTitle: { ...AppTypography.h2 },
   confirmSub: { ...AppTypography.bodySmall },
   card: {
     padding: AppSpacing.lg,
-    borderRadius: AppRadius.lg,
+    borderRadius: AppRadius.xl,
     borderWidth: 1,
-    gap: AppSpacing.xs,
+    gap: AppSpacing.sm,
   },
   headerTopRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: AppSpacing.sm,
   },
-  orderNumber: { ...AppTypography.h2 },
-  statusBadge: {
-    paddingHorizontal: AppSpacing.sm,
-    paddingVertical: 4,
-    borderRadius: AppRadius.pill,
+  orderNumber: { ...AppTypography.h2, flexShrink: 1 },
+  orderIdText: { ...AppTypography.caption, fontWeight: '500' },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.xs + 2,
   },
-  statusBadgeText: {
-    ...AppTypography.caption,
-    fontWeight: '700',
+  meta: { ...AppTypography.bodySmall, flexShrink: 1 },
+  metaValue: { ...AppTypography.bodySmall, fontWeight: '600' },
+  recipientMeta: { ...AppTypography.body, fontWeight: '700' },
+  notePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.xs + 2,
+    padding: AppSpacing.sm + 2,
+    borderRadius: AppRadius.md,
   },
-  meta: { ...AppTypography.bodySmall },
   reasonBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
     marginTop: AppSpacing.xs,
-    padding: AppSpacing.sm,
-    borderRadius: AppRadius.sm,
+    padding: AppSpacing.sm + 2,
+    borderRadius: AppRadius.md,
     borderWidth: 1,
   },
-  reasonText: { ...AppTypography.bodySmall, fontWeight: '600' },
+  reasonText: { ...AppTypography.bodySmall, fontWeight: '600', flex: 1 },
   ctaGroup: { gap: AppSpacing.sm },
-  sectionTitle: { ...AppTypography.title, marginBottom: AppSpacing.xs },
+  titleWithIcon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+    marginBottom: AppSpacing.xxs,
+  },
+  sectionIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: AppRadius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionTitle: { ...AppTypography.title },
   itemRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: AppSpacing.md,
-    paddingVertical: AppSpacing.xs,
+    paddingTop: AppSpacing.sm,
   },
   itemCopy: { flex: 1, gap: 2 },
-  itemTitleRow: { flexDirection: 'row', alignItems: 'center', gap: AppSpacing.xs },
-  itemName: { ...AppTypography.body, fontWeight: '600', flexShrink: 1 },
-  itemMeta: { ...AppTypography.caption },
-  itemTotal: { ...AppTypography.body, fontWeight: '600' },
+  itemTitleRow: { flexDirection: 'row', alignItems: 'center', gap: AppSpacing.xs + 2 },
+  itemName: { ...AppTypography.body, fontWeight: '700', flexShrink: 1 },
+  itemMeta: { ...AppTypography.caption, fontWeight: '500' },
+  itemTotal: { ...AppTypography.body, fontWeight: '700' },
   divider: {
-    height: StyleSheet.hairlineWidth,
+    height: 1,
     marginVertical: AppSpacing.xs,
   },
-  summaryRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  boldText: { ...AppTypography.title },
+  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  boldLabel: { ...AppTypography.title },
+  boldValue: { ...AppTypography.h2, fontWeight: '800' },
   historyRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: AppSpacing.sm,
-    paddingVertical: AppSpacing.xs,
+    alignItems: 'stretch',
+    gap: AppSpacing.md,
   },
-  historyCopy: { flex: 1, gap: 2 },
+  timelineRail: {
+    width: 16,
+    alignItems: 'center',
+  },
+  timelineDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginTop: 4,
+  },
+  timelineLine: {
+    width: 2,
+    flex: 1,
+    marginTop: 4,
+  },
+  historyCopy: {
+    flex: 1,
+    gap: 2,
+    paddingBottom: AppSpacing.md,
+  },
   historyStatus: { ...AppTypography.bodySmall, fontWeight: '700' },
-  historyTime: { ...AppTypography.caption },
+  historyTime: { ...AppTypography.caption, fontWeight: '500' },
   historyNote: { ...AppTypography.caption },
 });

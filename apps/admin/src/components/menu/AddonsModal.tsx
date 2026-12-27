@@ -172,14 +172,14 @@ export function AddonsModal({ product, onClose, onRefreshNeeded }: AddonsModalPr
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Manage Add-ons">
       <div className="modal-panel">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
+        <div className="modal-head">
+          <div style={{ minWidth: 0 }}>
             <h2 style={{ margin: 0, fontSize: 19 }}>Add-On Groups &amp; Add-Ons • {product.name}</h2>
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               Assign customization groups, min/max selection rules, and add-on prices.
             </span>
           </div>
-          <button type="button" className="btn btn-outline" aria-label="Close add-ons" onClick={onClose}>
+          <button type="button" className="btn btn-outline" aria-label="Close add-ons" onClick={onClose} style={{ flexShrink: 0 }}>
             <X size={16} />
           </button>
         </div>
@@ -192,14 +192,14 @@ export function AddonsModal({ product, onClose, onRefreshNeeded }: AddonsModalPr
 
         {groups.map((group) => (
           <div key={group.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div className="catalog-card-row">
               <div>
                 <strong>{group.name}</strong>{' '}
                 <span className="badge badge-info">
                   Select {group.min_select}–{group.max_select}
                 </span>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div className="catalog-card-actions">
                 <button
                   type="button"
                   className="btn btn-outline"
@@ -231,11 +231,9 @@ export function AddonsModal({ product, onClose, onRefreshNeeded }: AddonsModalPr
               (group.addons ?? []).map((addon) => (
                 <div
                   key={addon.id}
+                  className="catalog-card-row"
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '6px 0',
+                    padding: '8px 0',
                     borderTop: '1px solid var(--border)',
                     fontSize: 13,
                   }}>
@@ -245,7 +243,7 @@ export function AddonsModal({ product, onClose, onRefreshNeeded }: AddonsModalPr
                       {addon.is_active ? 'Enabled' : 'Disabled'}
                     </span>
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div className="catalog-card-actions">
                     <button
                       type="button"
                       className="btn btn-outline"
@@ -327,7 +325,7 @@ export function AddonsModal({ product, onClose, onRefreshNeeded }: AddonsModalPr
               />
             </label>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <div className="modal-actions">
             {editingGroupId ? (
               <button
                 type="button"
@@ -389,7 +387,7 @@ export function AddonsModal({ product, onClose, onRefreshNeeded }: AddonsModalPr
                 />
               </label>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <div className="modal-actions">
               {editingAddonId ? (
                 <button
                   type="button"

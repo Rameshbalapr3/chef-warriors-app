@@ -179,7 +179,7 @@ export default function MenuManagementPage() {
               Manage categories, dishes, images, pricing, variants, add-ons, and live availability.
             </p>
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+          <div className="page-header-actions">
             <button
               type="button"
               className="btn btn-outline"
@@ -250,7 +250,7 @@ export default function MenuManagementPage() {
         ) : activeTab === 'products' ? (
           <>
             <div className="card filters-bar">
-              <div style={{ position: 'relative', flex: '1 1 220px' }}>
+              <div className="filter-search-wrap">
                 <Search
                   size={15}
                   style={{
@@ -333,8 +333,8 @@ export default function MenuManagementPage() {
                   const groupCount = product.product_addon_groups?.length ?? 0;
 
                   return (
-                    <article key={product.id} className="card" style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ display: 'flex', gap: 14, alignItems: 'center', flex: '1 1 320px' }}>
+                    <article key={product.id} className="card catalog-card-row">
+                      <div className="catalog-card-info">
                         <div
                           style={{
                             width: 68,
@@ -388,7 +388,7 @@ export default function MenuManagementPage() {
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                      <div className="catalog-card-actions">
                         <button
                           type="button"
                           disabled={isBusy}
@@ -452,9 +452,8 @@ export default function MenuManagementPage() {
               categories.map((cat) => (
                 <article
                   key={cat.id}
-                  className="card"
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-                  <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                  className="card catalog-card-row">
+                  <div className="catalog-card-info">
                     <div
                       style={{
                         width: 52,
@@ -489,7 +488,7 @@ export default function MenuManagementPage() {
                       </div>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div className="catalog-card-actions">
                     <button
                       type="button"
                       className="btn btn-outline"

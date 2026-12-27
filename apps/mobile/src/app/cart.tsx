@@ -6,16 +6,19 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
+import { QuantityStepper } from '@/components/ui/QuantityStepper';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
 import { calculateCartItemLineTotalPaise, formatPaise } from '@/lib/money';
 import { selectCartCount, selectCartSubtotalPaise, useCartStore } from '@/store/cartStore';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
+import { useResponsive } from '@/theme/useResponsive';
 
 export default function CartScreen() {
   const { colors } = useAppTheme();
+  const { isCompactPhone, horizontalPadding } = useResponsive();
   const settingsQuery = useRestaurantSettingsQuery();
   const currency = settingsQuery.data?.currency ?? 'INR';
 
@@ -66,13 +69,58 @@ export default function CartScreen() {
     );
   }
 
+  const thumbSize = isCompactPhone ? 62 : 76;
+
+  const stickyCheckoutFooter = (
+    <View
+      style={[
+        styles.stickyFooter,
+        AppShadows.floating,
+        {
+          paddingHorizontal: horizontalPadding,
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
+        },
+      ]}>
+      <AppButton
+        title={`Proceed to Checkout • ${formatPaise(subtotalPaise, currency)}`}
+        rightIcon="arrow-forward"
+        onPress={() => router.push('/checkout')}
+      />
+      <AppButton
+        title="Continue Shopping"
+        variant="ghost"
+        size="sm"
+        onPress={() => router.replace('/(tabs)')}
+      />
+    </View>
+  );
+
   return (
-    <ScreenContainer scrollable>
+    <ScreenContainer
+      scrollable
+      edges={['left', 'right', 'bottom']}
+      contentStyle={styles.scrollContent}
+      stickyFooter={stickyCheckoutFooter}>
       <View style={styles.topRow}>
-        <Text style={[styles.heading, { color: colors.text }]}>
-          {totalCount} {totalCount === 1 ? 'item' : 'items'} in cart
-        </Text>
-        <Pressable onPress={clearCart} accessibilityRole="button" accessibilityLabel="Clear Cart">
+        <View style={styles.countGroup}>
+          <View style={[styles.bagBadge, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="bag-handle" size={16} color={colors.primary} />
+          </View>
+          <Text style={[styles.heading, { color: colors.text }]}>
+            {totalCount} {totalCount === 1 ? 'item' : 'items'} in cart
+          </Text>
+        </View>
+
+        <Pressable
+          onPress={clearCart}
+          accessibilityRole="button"
+          accessibilityLabel="Clear Cart"
+          style={({ pressed }) => [
+            styles.clearPill,
+            { backgroundColor: colors.dangerSoft, opacity: pressed ? 0.75 : 1 },
+          ]}>
+          <Ionicons name="trash-outline" size={14} color={colors.danger} />
           <Text style={[styles.clearText, { color: colors.danger }]}>Clear Cart</Text>
         </Pressable>
       </View>
@@ -83,124 +131,143 @@ export default function CartScreen() {
             styles.warningBanner,
             { backgroundColor: colors.warningSoft, borderColor: colors.warning },
           ]}>
-          <Ionicons name="alert-circle-outline" size={18} color={colors.warning} />
+          <Ionicons name="alert-circle" size={18} color={colors.warning} />
           <Text style={[styles.warningText, { color: colors.text }]}>
             Unable to refresh store settings. Showing cached item prices.
           </Text>
-          <Pressable onPress={() => void settingsQuery.refetch()}>
+          <Pressable onPress={() => void settingsQuery.refetch()} accessibilityRole="button">
             <Text style={[styles.retryLink, { color: colors.primary }]}>Retry</Text>
           </Pressable>
         </View>
       ) : null}
 
-      {items.map((item) => {
-        const lineTotal = calculateCartItemLineTotalPaise(
-          item.unitPricePaise,
-          item.addonsUnitTotalPaise,
-          item.quantity,
-        );
-        const unitCombinedPaise = item.unitPricePaise + item.addonsUnitTotalPaise;
+      <View style={styles.itemsStack}>
+        {items.map((item) => {
+          const lineTotal = calculateCartItemLineTotalPaise(
+            item.unitPricePaise,
+            item.addonsUnitTotalPaise,
+            item.quantity,
+          );
+          const unitCombinedPaise = item.unitPricePaise + item.addonsUnitTotalPaise;
 
-        return (
-          <View
-            key={item.key}
-            style={[
-              styles.itemCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={styles.itemBodyRow}>
-              {item.imageUrl ? (
-                <Image source={{ uri: item.imageUrl }} style={styles.thumb} contentFit="cover" />
-              ) : (
-                <View style={[styles.thumbPlaceholder, { backgroundColor: colors.surfaceMuted }]}>
-                  <Ionicons name="fast-food-outline" size={22} color={colors.textMuted} />
-                </View>
-              )}
-
-              <View style={styles.itemInfo}>
-                <View style={styles.itemHeader}>
-                  <View style={styles.itemTitleRow}>
-                    <DietaryBadge label={item.dietaryLabel} />
-                    <Text style={[styles.itemName, { color: colors.text }]}>{item.productName}</Text>
+          return (
+            <View
+              key={item.key}
+              style={[
+                styles.itemCard,
+                AppShadows.xs,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <View style={styles.itemBodyRow}>
+                {item.imageUrl ? (
+                  <Image
+                    source={{ uri: item.imageUrl }}
+                    style={[styles.thumb, { width: thumbSize, height: thumbSize }]}
+                    contentFit="cover"
+                  />
+                ) : (
+                  <View
+                    style={[
+                      styles.thumbPlaceholder,
+                      {
+                        width: thumbSize,
+                        height: thumbSize,
+                        backgroundColor: colors.surfaceTint,
+                        borderColor: colors.border,
+                      },
+                    ]}>
+                    <Ionicons name="restaurant" size={isCompactPhone ? 20 : 24} color={colors.primary} />
                   </View>
+                )}
+
+                <View style={styles.itemInfo}>
+                  <View style={styles.itemHeader}>
+                    <View style={styles.itemTitleRow}>
+                      <DietaryBadge label={item.dietaryLabel} size="sm" />
+                      <Text style={[styles.itemName, { color: colors.text }]} numberOfLines={2}>
+                        {item.productName}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => removeItem(item.key)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${item.productName}`}
+                      style={[styles.removeBtn, { backgroundColor: colors.surfaceMuted }]}>
+                      <Ionicons name="close" size={16} color={colors.textMuted} />
+                    </Pressable>
+                  </View>
+
+                  {item.variantName ? (
+                    <Text style={[styles.itemMeta, { color: colors.textSecondary }]}>
+                      Variant: {item.variantName}
+                    </Text>
+                  ) : null}
+
+                  {item.addons.length > 0 ? (
+                    <Text style={[styles.itemMeta, { color: colors.textSecondary }]}>
+                      Add-ons: {item.addons.map((a) => a.name).join(', ')}
+                    </Text>
+                  ) : null}
+
+                  {item.specialInstructions ? (
+                    <View style={[styles.noteBox, { backgroundColor: colors.surfaceTint }]}>
+                      <Ionicons name="chatbox-ellipses-outline" size={12} color={colors.textMuted} />
+                      <Text style={[styles.itemNote, { color: colors.textSecondary }]}>
+                        &ldquo;{item.specialInstructions}&rdquo;
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  <Text style={[styles.unitPrice, { color: colors.textMuted }]}>
+                    {formatPaise(unitCombinedPaise, currency)} each
+                  </Text>
+                </View>
+              </View>
+
+              <View style={[styles.itemBottom, { borderTopColor: colors.border }]}>
+                <View style={styles.controlsLeft}>
+                  <QuantityStepper
+                    size="sm"
+                    variant="tinted"
+                    quantity={item.quantity}
+                    onDecrement={() => updateQuantity(item.key, item.quantity - 1)}
+                    onIncrement={() => updateQuantity(item.key, item.quantity + 1)}
+                    decreaseLabel={`Decrease ${item.productName} quantity`}
+                    increaseLabel={`Increase ${item.productName} quantity`}
+                  />
+
                   <Pressable
-                    onPress={() => removeItem(item.key)}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/product/[id]',
+                        params: { id: item.productId, editKey: item.key },
+                      })
+                    }
                     accessibilityRole="button"
-                    accessibilityLabel={`Remove ${item.productName}`}>
-                    <Ionicons name="trash-outline" size={18} color={colors.textMuted} />
+                    accessibilityLabel={`Edit ${item.productName} customizations`}
+                    style={[
+                      styles.editBtn,
+                      { backgroundColor: colors.surfaceElevated, borderColor: colors.borderStrong },
+                    ]}>
+                    <Ionicons name="options-outline" size={14} color={colors.primary} />
+                    <Text style={[styles.editBtnText, { color: colors.primary }]}>Edit</Text>
                   </Pressable>
                 </View>
 
-                {item.variantName ? (
-                  <Text style={[styles.itemMeta, { color: colors.textSecondary }]}>
-                    Variant: {item.variantName}
-                  </Text>
-                ) : null}
-
-                {item.addons.length > 0 ? (
-                  <Text style={[styles.itemMeta, { color: colors.textSecondary }]}>
-                    Add-ons: {item.addons.map((a) => a.name).join(', ')}
-                  </Text>
-                ) : null}
-
-                {item.specialInstructions ? (
-                  <Text style={[styles.itemNote, { color: colors.textMuted }]}>
-                    Note: &ldquo;{item.specialInstructions}&rdquo;
-                  </Text>
-                ) : null}
-
-                <Text style={[styles.unitPrice, { color: colors.textMuted }]}>
-                  {formatPaise(unitCombinedPaise, currency)} each
+                <Text style={[styles.lineTotal, { color: colors.text }]}>
+                  {formatPaise(lineTotal, currency)}
                 </Text>
               </View>
             </View>
-
-            <View style={styles.itemBottom}>
-              <View style={styles.controlsLeft}>
-                <View style={[styles.qtyBox, { borderColor: colors.border }]}>
-                  <Pressable
-                    onPress={() => updateQuantity(item.key, item.quantity - 1)}
-                    style={styles.qtyBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Decrease ${item.productName} quantity`}>
-                    <Ionicons name="remove" size={16} color={colors.text} />
-                  </Pressable>
-                  <Text style={[styles.qtyText, { color: colors.text }]}>{item.quantity}</Text>
-                  <Pressable
-                    onPress={() => updateQuantity(item.key, item.quantity + 1)}
-                    style={styles.qtyBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Increase ${item.productName} quantity`}>
-                    <Ionicons name="add" size={16} color={colors.text} />
-                  </Pressable>
-                </View>
-
-                <Pressable
-                  onPress={() =>
-                    router.push({
-                      pathname: '/product/[id]',
-                      params: { id: item.productId, editKey: item.key },
-                    })
-                  }
-                  accessibilityRole="button"
-                  accessibilityLabel={`Edit ${item.productName} customizations`}
-                  style={[styles.editBtn, { borderColor: colors.border }]}>
-                  <Ionicons name="options-outline" size={14} color={colors.primary} />
-                  <Text style={[styles.editBtnText, { color: colors.primary }]}>Edit</Text>
-                </Pressable>
-              </View>
-
-              <Text style={[styles.lineTotal, { color: colors.text }]}>
-                {formatPaise(lineTotal, currency)}
-              </Text>
-            </View>
-          </View>
-        );
-      })}
+          );
+        })}
+      </View>
 
       <View
         style={[
           styles.summaryCard,
+          AppShadows.xs,
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
         <View style={styles.summaryRow}>
@@ -211,34 +278,56 @@ export default function CartScreen() {
             {formatPaise(subtotalPaise, currency)}
           </Text>
         </View>
-        <Text style={[styles.serverNote, { color: colors.textMuted }]}>
-          Delivery fee, taxes, discounts, and live availability will be calculated at checkout.
-        </Text>
-      </View>
-
-      <View style={styles.actionsStack}>
-        <AppButton
-          title={`Proceed to Checkout • ${formatPaise(subtotalPaise, currency)}`}
-          onPress={() => router.push('/checkout')}
-        />
-        <AppButton
-          title="Continue Shopping"
-          variant="outline"
-          onPress={() => router.replace('/(tabs)')}
-        />
+        <View style={[styles.noteBanner, { backgroundColor: colors.surfaceTint }]}>
+          <Ionicons name="shield-checkmark-outline" size={16} color={colors.primary} />
+          <Text style={[styles.serverNote, { color: colors.textSecondary }]}>
+            Delivery fee, taxes, promo codes, and live availability are calculated at checkout.
+          </Text>
+        </View>
       </View>
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
+  scrollContent: {
+    paddingTop: AppSpacing.md,
+    paddingBottom: AppSpacing.xl,
+    gap: AppSpacing.md,
+  },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: AppSpacing.md,
   },
-  heading: { ...AppTypography.h3 },
-  clearText: { ...AppTypography.bodySmall, fontWeight: '700' },
+  countGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+  },
+  bagBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: AppRadius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heading: {
+    ...AppTypography.h3,
+  },
+  clearPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 6,
+    borderRadius: AppRadius.pill,
+  },
+  clearText: {
+    ...AppTypography.caption,
+    fontWeight: '700',
+  },
   warningBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -247,10 +336,19 @@ const styles = StyleSheet.create({
     borderRadius: AppRadius.md,
     borderWidth: 1,
   },
-  warningText: { ...AppTypography.caption, flex: 1 },
-  retryLink: { ...AppTypography.caption, fontWeight: '700' },
+  warningText: {
+    ...AppTypography.caption,
+    flex: 1,
+  },
+  retryLink: {
+    ...AppTypography.caption,
+    fontWeight: '700',
+  },
+  itemsStack: {
+    gap: AppSpacing.md,
+  },
   itemCard: {
-    padding: AppSpacing.lg,
+    padding: AppSpacing.md,
     borderRadius: AppRadius.lg,
     borderWidth: 1,
     gap: AppSpacing.md,
@@ -260,69 +358,88 @@ const styles = StyleSheet.create({
     gap: AppSpacing.md,
   },
   thumb: {
-    width: 64,
-    height: 64,
+    width: 76,
+    height: 76,
     borderRadius: AppRadius.md,
   },
   thumbPlaceholder: {
-    width: 64,
-    height: 64,
+    width: 76,
+    height: 76,
     borderRadius: AppRadius.md,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   itemInfo: {
     flex: 1,
-    gap: 3,
+    minWidth: 0,
+    gap: 4,
   },
   itemHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: AppSpacing.sm,
   },
   itemTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: AppSpacing.xs,
+    gap: AppSpacing.xs + 2,
     flex: 1,
+    minWidth: 0,
   },
-  itemName: { ...AppTypography.title, flexShrink: 1 },
-  itemMeta: { ...AppTypography.bodySmall },
-  itemNote: { ...AppTypography.caption, fontStyle: 'italic' },
-  unitPrice: { ...AppTypography.caption },
+  itemName: {
+    ...AppTypography.title,
+    flexShrink: 1,
+  },
+  removeBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  itemMeta: {
+    ...AppTypography.bodySmall,
+  },
+  noteBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: AppSpacing.sm,
+    paddingVertical: 4,
+    borderRadius: AppRadius.xs,
+    alignSelf: 'flex-start',
+  },
+  itemNote: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+    fontStyle: 'italic',
+  },
+  unitPrice: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+  },
   itemBottom: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: AppSpacing.sm,
+    paddingTop: AppSpacing.sm + 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   controlsLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: AppSpacing.sm,
   },
-  qtyBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: AppRadius.sm,
-  },
-  qtyBtn: {
-    paddingHorizontal: AppSpacing.md,
-    paddingVertical: AppSpacing.xs + 2,
-  },
-  qtyText: {
-    ...AppTypography.body,
-    fontWeight: '700',
-    minWidth: 20,
-    textAlign: 'center',
-  },
   editBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: AppSpacing.sm,
-    paddingVertical: AppSpacing.xs + 2,
+    paddingHorizontal: AppSpacing.sm + 2,
+    height: 34,
     borderRadius: AppRadius.sm,
     borderWidth: 1,
   },
@@ -331,24 +448,45 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   lineTotal: {
-    ...AppTypography.title,
+    ...AppTypography.h3,
+    fontWeight: '800',
   },
   summaryCard: {
     padding: AppSpacing.lg,
-    borderRadius: AppRadius.lg,
+    borderRadius: AppRadius.xl,
     borderWidth: 1,
-    gap: AppSpacing.xs,
+    gap: AppSpacing.md,
   },
   summaryRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  summaryLabel: { ...AppTypography.body },
-  summaryValue: { ...AppTypography.h3 },
-  serverNote: { ...AppTypography.caption },
-  actionsStack: {
+  summaryLabel: {
+    ...AppTypography.bodyMedium,
+  },
+  summaryValue: {
+    ...AppTypography.h2,
+    fontWeight: '800',
+  },
+  noteBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: AppSpacing.sm,
-    paddingBottom: AppSpacing.lg,
+    padding: AppSpacing.sm + 2,
+    borderRadius: AppRadius.md,
+  },
+  serverNote: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+    flex: 1,
+  },
+  stickyFooter: {
+    paddingHorizontal: AppSpacing.lg,
+    paddingTop: AppSpacing.md,
+    paddingBottom: AppSpacing.sm,
+    borderTopWidth: 1,
+    gap: AppSpacing.xs,
+    width: '100%',
   },
 });

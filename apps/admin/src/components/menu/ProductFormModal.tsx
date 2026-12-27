@@ -159,11 +159,11 @@ export function ProductFormModal({
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={product ? 'Edit Product' : 'Add Product'}>
       <form className="modal-panel" onSubmit={handleSubmit}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="modal-head">
           <h2 style={{ margin: 0, fontSize: 19 }}>
             {product ? `Edit Product • ${product.name}` : 'Add New Product'}
           </h2>
-          <button type="button" className="btn btn-outline" aria-label="Close product form" onClick={onClose}>
+          <button type="button" className="btn btn-outline" aria-label="Close product form" onClick={onClose} style={{ flexShrink: 0 }}>
             <X size={16} />
           </button>
         </div>
@@ -330,7 +330,7 @@ export function ProductFormModal({
           </label>
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, fontSize: 13, fontWeight: 600 }}>
+        <div className="checkbox-row">
           <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <input
               type="checkbox"
@@ -359,7 +359,7 @@ export function ProductFormModal({
           </label>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 6 }}>
+        <div className="modal-actions">
           <button type="button" className="btn btn-outline" onClick={onClose}>
             Cancel
           </button>

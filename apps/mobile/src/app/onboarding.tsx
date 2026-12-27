@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -7,7 +8,7 @@ import { AppButton } from '@/components/ui/AppButton';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
 import { useUiStore } from '@/store/uiStore';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
 export default function OnboardingScreen() {
@@ -25,38 +26,62 @@ export default function OnboardingScreen() {
   };
 
   return (
-    <ScreenContainer contentStyle={styles.container} edges={['top', 'bottom']}>
+    <ScreenContainer scrollable contentStyle={styles.container} edges={['top', 'bottom', 'left', 'right']}>
       <View style={styles.hero}>
-        <View style={[styles.logoBadge, { backgroundColor: colors.primarySoft }]}>
-          <Ionicons name="restaurant" size={44} color={colors.primary} />
+        <View style={[styles.logoHalo, { backgroundColor: colors.primarySoft }]}>
+          {settings?.logo_url ? (
+            <Image
+              source={{ uri: settings.logo_url }}
+              style={styles.logoImg}
+              contentFit="cover"
+            />
+          ) : (
+            <View style={[styles.logoBadge, AppShadows.md, { backgroundColor: colors.darkSurface }]}>
+              <Ionicons name="restaurant" size={40} color="#FFFFFF" />
+            </View>
+          )}
         </View>
+
+        <View style={[styles.eyebrowPill, { backgroundColor: colors.primarySoft }]}>
+          <Ionicons name="flame" size={13} color={colors.primary} />
+          <Text style={[styles.eyebrowText, { color: colors.primary }]}>
+            CRAFTED FRESH TO ORDER
+          </Text>
+        </View>
+
         <Text style={[styles.title, { color: colors.text }]}>{brandName}</Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{tagline}</Text>
       </View>
 
       <View style={styles.highlights}>
         <FeatureRow
-          icon="flash-outline"
+          icon="flash"
           title="Live kitchen menu"
           subtitle="Real-time availability, portion sizes, and add-ons."
         />
         <FeatureRow
-          icon="shield-checkmark-outline"
+          icon="shield-checkmark"
           title="Secure checkout"
           subtitle="Pay via Razorpay or Cash on Delivery with verified totals."
         />
         <FeatureRow
-          icon="time-outline"
+          icon="navigate"
           title="Live order status"
           subtitle="Track every step from preparation to doorstep delivery."
         />
       </View>
 
       <View style={styles.actions}>
-        <AppButton title="Browse Menu" onPress={() => handleContinue('/(tabs)')} />
+        <AppButton
+          title="Browse Menu"
+          size="lg"
+          rightIcon="arrow-forward"
+          onPress={() => handleContinue('/(tabs)')}
+        />
         <AppButton
           title="Sign In / Create Account"
           variant="outline"
+          size="lg"
           onPress={() => handleContinue('/(auth)/sign-in')}
         />
       </View>
@@ -75,8 +100,13 @@ function FeatureRow({
 }) {
   const { colors } = useAppTheme();
   return (
-    <View style={styles.featureRow}>
-      <View style={[styles.featureIcon, { backgroundColor: colors.surfaceMuted }]}>
+    <View
+      style={[
+        styles.featureCard,
+        AppShadows.xs,
+        { backgroundColor: colors.surface, borderColor: colors.border },
+      ]}>
+      <View style={[styles.featureIcon, { backgroundColor: colors.primarySoft }]}>
         <Ionicons name={icon} size={20} color={colors.primary} />
       </View>
       <View style={styles.featureCopy}>
@@ -89,41 +119,70 @@ function FeatureRow({
 
 const styles = StyleSheet.create({
   container: {
-    padding: AppSpacing.xxl,
+    padding: AppSpacing.xl,
     justifyContent: 'space-between',
+    gap: AppSpacing.xl,
   },
   hero: {
     alignItems: 'center',
-    gap: AppSpacing.md,
-    marginTop: AppSpacing.xxxl,
+    gap: AppSpacing.sm + 2,
+    marginTop: AppSpacing.lg,
+  },
+  logoHalo: {
+    width: 110,
+    height: 110,
+    borderRadius: AppRadius.xxl,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: AppSpacing.xs,
   },
   logoBadge: {
-    width: 88,
-    height: 88,
+    width: 82,
+    height: 82,
     borderRadius: AppRadius.xl,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  logoImg: {
+    width: 88,
+    height: 88,
+    borderRadius: AppRadius.xl,
+  },
+  eyebrowPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 5,
+    borderRadius: AppRadius.pill,
+  },
+  eyebrowText: {
+    ...AppTypography.overline,
+  },
   title: {
-    ...AppTypography.h1,
+    ...AppTypography.display,
     textAlign: 'center',
   },
   subtitle: {
     ...AppTypography.body,
     textAlign: 'center',
     maxWidth: 320,
+    lineHeight: 22,
   },
   highlights: {
-    gap: AppSpacing.lg,
+    gap: AppSpacing.md,
   },
-  featureRow: {
+  featureCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: AppSpacing.md,
+    padding: AppSpacing.md,
+    borderRadius: AppRadius.lg,
+    borderWidth: 1,
   },
   featureIcon: {
-    width: 42,
-    height: 42,
+    width: 44,
+    height: 44,
     borderRadius: AppRadius.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -139,6 +198,7 @@ const styles = StyleSheet.create({
     ...AppTypography.bodySmall,
   },
   actions: {
-    gap: AppSpacing.sm,
+    gap: AppSpacing.sm + 2,
+    paddingBottom: AppSpacing.md,
   },
 });

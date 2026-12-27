@@ -1,64 +1,89 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
+import { QuantityStepper } from '@/components/ui/QuantityStepper';
 import { formatPaise } from '@/lib/money';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
+import { useResponsive } from '@/theme/useResponsive';
 import type { Product } from '@/types/database';
 
 interface ProductCardProps {
   product: Product;
   currency?: string;
   onPress: () => void;
+  inCartQuantity?: number;
+  onQuickAdd?: () => void;
+  onIncrement?: () => void;
+  onDecrement?: () => void;
+  style?: StyleProp<ViewStyle>;
 }
 
-export function ProductCard({ product, currency = 'INR', onPress }: ProductCardProps) {
+export function ProductCard({
+  product,
+  currency = 'INR',
+  onPress,
+  inCartQuantity = 0,
+  onQuickAdd,
+  onIncrement,
+  onDecrement,
+  style,
+}: ProductCardProps) {
   const { colors } = useAppTheme();
+  const { isCompactPhone, productMediaWidth, productMediaHeight } = useResponsive();
   const hasOffer =
     product.offer_price_paise !== null && product.offer_price_paise < product.price_paise;
   const displayPrice = hasOffer ? product.offer_price_paise! : product.price_paise;
+  const discountPct = hasOffer
+    ? Math.round(((product.price_paise - product.offer_price_paise!) / product.price_paise) * 100)
+    : 0;
   const imageUri = product.images?.[0];
+  const hasVariants = (product.product_variants?.length ?? 0) > 0;
+  const showStepper =
+    product.is_available && !hasVariants && inCartQuantity > 0 && onIncrement && onDecrement;
 
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`${product.name}, ${formatPaise(displayPrice, currency)}`}
-      style={({ pressed }) => [
+    <View
+      style={[
         styles.card,
+        AppShadows.xs,
         {
           backgroundColor: colors.surface,
           borderColor: colors.border,
-          opacity: pressed ? 0.9 : product.is_available ? 1 : 0.65,
+          padding: isCompactPhone ? AppSpacing.sm + 2 : AppSpacing.md,
+          gap: isCompactPhone ? AppSpacing.sm + 2 : AppSpacing.md,
+          opacity: product.is_available ? 1 : 0.72,
         },
+        style,
       ]}>
-      <View style={styles.info}>
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={`${product.name}, ${formatPaise(displayPrice, currency)}`}
+        style={({ pressed }) => [styles.info, { opacity: pressed ? 0.78 : 1 }]}>
         <View style={styles.headerRow}>
-          <DietaryBadge label={product.dietary_label} />
+          <DietaryBadge label={product.dietary_label} size={isCompactPhone ? 'sm' : 'md'} />
           {product.is_featured ? (
-            <View style={[styles.tag, { backgroundColor: colors.primarySoft }]}>
-              <Text style={[styles.tagText, { color: colors.primary }]}>Popular</Text>
+            <View style={[styles.badge, { backgroundColor: colors.primarySoft }]}>
+              <Ionicons name="flame" size={11} color={colors.primary} />
+              <Text style={[styles.badgeText, { color: colors.primary }]}>Bestseller</Text>
             </View>
           ) : null}
           {!product.is_available ? (
-            <View style={[styles.tag, { backgroundColor: colors.dangerSoft }]}>
-              <Text style={[styles.tagText, { color: colors.danger }]}>Unavailable</Text>
+            <View style={[styles.badge, { backgroundColor: colors.dangerSoft }]}>
+              <Text style={[styles.badgeText, { color: colors.danger }]}>Sold Out</Text>
             </View>
           ) : null}
         </View>
 
-        <Text style={[styles.name, { color: colors.text }]} numberOfLines={2}>
+        <Text
+          style={[styles.name, isCompactPhone ? styles.nameCompact : null, { color: colors.text }]}
+          numberOfLines={2}>
           {product.name}
         </Text>
-
-        {product.description ? (
-          <Text style={[styles.desc, { color: colors.textSecondary }]} numberOfLines={2}>
-            {product.description}
-          </Text>
-        ) : null}
 
         <View style={styles.priceRow}>
           <Text style={[styles.price, { color: colors.text }]}>
@@ -69,99 +94,236 @@ export function ProductCard({ product, currency = 'INR', onPress }: ProductCardP
               {formatPaise(product.price_paise, currency)}
             </Text>
           ) : null}
+          {discountPct > 0 ? (
+            <View style={[styles.discountPill, { backgroundColor: colors.successSoft }]}>
+              <Text style={[styles.discountText, { color: colors.success }]}>
+                {discountPct}% OFF
+              </Text>
+            </View>
+          ) : null}
         </View>
-      </View>
 
-      <View style={styles.mediaWrap}>
-        {imageUri ? (
-          <Image source={{ uri: imageUri }} style={styles.image} contentFit="cover" />
-        ) : (
-          <View style={[styles.imagePlaceholder, { backgroundColor: colors.surfaceMuted }]}>
-            <Ionicons name="fast-food-outline" size={28} color={colors.textMuted} />
-          </View>
-        )}
-        <View style={[styles.addPill, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}>
-          <Text style={[styles.addPillText, { color: colors.primary }]}>
-            {product.is_available ? 'Select' : 'Sold out'}
+        {product.description ? (
+          <Text style={[styles.desc, { color: colors.textSecondary }]} numberOfLines={2}>
+            {product.description}
           </Text>
+        ) : null}
+
+        {product.prep_time_minutes ? (
+          <View style={styles.metaRow}>
+            <Ionicons name="time-outline" size={13} color={colors.textMuted} />
+            <Text style={[styles.metaText, { color: colors.textMuted }]}>
+              {product.prep_time_minutes} min prep
+            </Text>
+          </View>
+        ) : null}
+      </Pressable>
+
+      <View style={[styles.mediaColumn, { width: productMediaWidth }]}>
+        <Pressable
+          onPress={onPress}
+          accessibilityLabel={`View ${product.name}`}
+          style={({ pressed }) => [
+            styles.mediaFrame,
+            {
+              width: productMediaWidth,
+              height: productMediaHeight,
+              opacity: pressed ? 0.88 : 1,
+            },
+          ]}>
+          {imageUri ? (
+            <Image
+              source={{ uri: imageUri }}
+              style={styles.image}
+              contentFit="cover"
+              transition={200}
+            />
+          ) : (
+            <View
+              style={[
+                styles.imagePlaceholder,
+                { backgroundColor: colors.surfaceTint, borderColor: colors.border },
+              ]}>
+              <View style={[styles.plateCircle, { backgroundColor: colors.primarySoft }]}>
+                <Ionicons name="restaurant" size={isCompactPhone ? 20 : 24} color={colors.primary} />
+              </View>
+            </View>
+          )}
+        </Pressable>
+
+        <View style={styles.ctaSlot}>
+          {showStepper ? (
+            <QuantityStepper
+              size="sm"
+              variant="tinted"
+              quantity={inCartQuantity}
+              onIncrement={onIncrement}
+              onDecrement={onDecrement}
+              increaseLabel={`Increase ${product.name}`}
+              decreaseLabel={`Decrease ${product.name}`}
+            />
+          ) : (
+            <Pressable
+              onPress={product.is_available ? (onQuickAdd ?? onPress) : onPress}
+              accessibilityRole="button"
+              accessibilityLabel={
+                product.is_available ? `Add ${product.name}` : `${product.name} sold out`
+              }
+              style={({ pressed }) => [
+                styles.addBtn,
+                AppShadows.xs,
+                {
+                  minWidth: isCompactPhone ? 76 : 88,
+                  backgroundColor: product.is_available ? colors.surface : colors.surfaceMuted,
+                  borderColor: product.is_available ? colors.primary : colors.border,
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.addBtnText,
+                  { color: product.is_available ? colors.primary : colors.textMuted },
+                ]}>
+                {product.is_available ? (hasVariants ? 'ADD +' : '+ ADD') : 'Sold out'}
+              </Text>
+            </Pressable>
+          )}
         </View>
+
+        {product.is_available && hasVariants ? (
+          <Text style={[styles.customNote, { color: colors.textMuted }]}>Customisable</Text>
+        ) : null}
       </View>
-    </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
-    padding: AppSpacing.md,
+    width: '100%',
+    minWidth: 0,
     borderRadius: AppRadius.lg,
     borderWidth: 1,
-    gap: AppSpacing.md,
+    alignItems: 'flex-start',
   },
   info: {
     flex: 1,
-    gap: AppSpacing.xs,
+    minWidth: 0,
+    gap: 5,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: AppSpacing.xs,
+    gap: AppSpacing.xs + 2,
     flexWrap: 'wrap',
   },
-  tag: {
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
     paddingHorizontal: AppSpacing.sm,
     paddingVertical: 2,
     borderRadius: AppRadius.pill,
   },
-  tagText: {
-    ...AppTypography.caption,
+  badgeText: {
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: '700',
   },
   name: {
     ...AppTypography.title,
+    marginTop: 1,
   },
-  desc: {
-    ...AppTypography.bodySmall,
+  nameCompact: {
+    fontSize: 14.5,
+    lineHeight: 20,
   },
   priceRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: AppSpacing.sm,
-    marginTop: AppSpacing.xs,
+    gap: AppSpacing.xs + 2,
+    flexWrap: 'wrap',
   },
   price: {
     ...AppTypography.title,
+    fontWeight: '800',
   },
   strikePrice: {
     ...AppTypography.bodySmall,
     textDecorationLine: 'line-through',
   },
-  mediaWrap: {
-    width: 96,
+  discountPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: AppRadius.xs,
+  },
+  discountText: {
+    fontSize: 10.5,
+    lineHeight: 13,
+    fontWeight: '800',
+  },
+  desc: {
+    ...AppTypography.bodySmall,
+    lineHeight: 18,
+  },
+  metaRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: AppSpacing.xs,
+    gap: 4,
+    marginTop: 2,
+  },
+  metaText: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+  },
+  mediaColumn: {
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  mediaFrame: {
+    borderRadius: AppRadius.md,
+    overflow: 'hidden',
   },
   image: {
-    width: 96,
-    height: 84,
-    borderRadius: AppRadius.md,
+    width: '100%',
+    height: '100%',
   },
   imagePlaceholder: {
-    width: 96,
-    height: 84,
+    width: '100%',
+    height: '100%',
     borderRadius: AppRadius.md,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  addPill: {
-    paddingHorizontal: AppSpacing.md,
-    paddingVertical: 4,
-    borderRadius: AppRadius.sm,
-    borderWidth: 1,
-    marginTop: -14,
+  plateCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  addPillText: {
-    ...AppTypography.caption,
-    fontWeight: '700',
+  ctaSlot: {
+    marginTop: -15,
+    alignItems: 'center',
+  },
+  addBtn: {
+    height: 32,
+    paddingHorizontal: AppSpacing.sm + 4,
+    borderRadius: AppRadius.sm,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addBtnText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  customNote: {
+    fontSize: 10.5,
+    fontWeight: '500',
+    marginTop: 3,
   },
 });

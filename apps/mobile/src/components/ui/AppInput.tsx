@@ -10,6 +10,7 @@ interface AppInputProps extends TextInputProps {
   error?: string;
   helperText?: string;
   showPasswordToggle?: boolean;
+  leftIcon?: keyof typeof Ionicons.glyphMap;
 }
 
 export function AppInput({
@@ -17,13 +18,19 @@ export function AppInput({
   error,
   helperText,
   showPasswordToggle = false,
+  leftIcon,
   secureTextEntry,
+  onFocus,
+  onBlur,
   style,
   ...rest
 }: AppInputProps) {
   const { colors } = useAppTheme();
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [focused, setFocused] = useState(false);
   const isSecure = showPasswordToggle ? !passwordVisible : Boolean(secureTextEntry);
+
+  const borderColor = error ? colors.danger : focused ? colors.primary : colors.borderStrong;
 
   return (
     <View style={styles.container}>
@@ -32,20 +39,43 @@ export function AppInput({
         style={[
           styles.inputWrapper,
           {
-            backgroundColor: colors.surface,
-            borderColor: error ? colors.danger : colors.border,
+            backgroundColor: focused ? colors.surface : colors.surfaceElevated,
+            borderColor,
+            borderWidth: focused || error ? 1.5 : 1,
           },
         ]}>
+        {leftIcon ? (
+          <View style={styles.leftIconWrap}>
+            <Ionicons
+              name={leftIcon}
+              size={18}
+              color={error ? colors.danger : focused ? colors.primary : colors.textMuted}
+            />
+          </View>
+        ) : null}
         <TextInput
           placeholderTextColor={colors.textMuted}
           secureTextEntry={isSecure}
-          style={[styles.input, { color: colors.text }, style]}
+          onFocus={(e) => {
+            setFocused(true);
+            onFocus?.(e);
+          }}
+          onBlur={(e) => {
+            setFocused(false);
+            onBlur?.(e);
+          }}
+          style={[
+            styles.input,
+            leftIcon ? styles.inputWithLeftIcon : null,
+            { color: colors.text },
+            style,
+          ]}
           {...rest}
         />
         {showPasswordToggle ? (
           <Pressable
             onPress={() => setPasswordVisible((prev) => !prev)}
-            hitSlop={8}
+            hitSlop={10}
             accessibilityRole="button"
             accessibilityLabel={passwordVisible ? `Hide ${label}` : `Show ${label}`}
             style={styles.toggleBtn}>
@@ -58,7 +88,10 @@ export function AppInput({
         ) : null}
       </View>
       {error ? (
-        <Text style={[styles.message, { color: colors.danger }]}>{error}</Text>
+        <View style={styles.errorRow}>
+          <Ionicons name="alert-circle" size={13} color={colors.danger} />
+          <Text style={[styles.message, { color: colors.danger }]}>{error}</Text>
+        </View>
       ) : helperText ? (
         <Text style={[styles.message, { color: colors.textMuted }]}>{helperText}</Text>
       ) : null}
@@ -68,31 +101,49 @@ export function AppInput({
 
 const styles = StyleSheet.create({
   container: {
-    gap: AppSpacing.xs,
+    gap: AppSpacing.xs + 2,
+    width: '100%',
   },
   label: {
     ...AppTypography.bodySmall,
     fontWeight: '600',
   },
   inputWrapper: {
-    minHeight: 46,
-    borderWidth: 1,
+    minHeight: 50,
     borderRadius: AppRadius.md,
     flexDirection: 'row',
+    alignItems: 'center',
+    width: '100%',
+  },
+  leftIconWrap: {
+    paddingLeft: AppSpacing.md,
+    justifyContent: 'center',
     alignItems: 'center',
   },
   input: {
     flex: 1,
+    minWidth: 0,
     paddingHorizontal: AppSpacing.md,
-    paddingVertical: AppSpacing.sm,
+    paddingVertical: AppSpacing.sm + 2,
     ...AppTypography.body,
+  },
+  inputWithLeftIcon: {
+    paddingLeft: AppSpacing.sm,
   },
   toggleBtn: {
     paddingHorizontal: AppSpacing.md,
+    minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.xs,
+  },
   message: {
     ...AppTypography.caption,
+    fontWeight: '500',
+    flexShrink: 1,
   },
 });

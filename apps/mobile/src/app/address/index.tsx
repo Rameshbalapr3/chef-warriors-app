@@ -7,6 +7,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import { AppButton } from '@/components/ui/AppButton';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
+import { StatusPill } from '@/components/ui/StatusPill';
 import { useAuth } from '@/features/auth/AuthContext';
 import { RequireAuth } from '@/features/auth/RequireAuth';
 import {
@@ -17,14 +18,14 @@ import {
   setDefaultAddress,
 } from '@/services/addressService';
 import { useUiStore } from '@/store/uiStore';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import type { Address } from '@/types/database';
 
 const LABEL_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
-  Home: 'home-outline',
-  Work: 'briefcase-outline',
-  Other: 'location-outline',
+  Home: 'home',
+  Work: 'briefcase',
+  Other: 'location',
 };
 
 export default function AddressesScreen() {
@@ -108,10 +109,26 @@ export default function AddressesScreen() {
     }
   };
 
+  const stickyFooter = (
+    <View
+      style={[
+        styles.stickyFooter,
+        AppShadows.floating,
+        { backgroundColor: colors.surface, borderTopColor: colors.border },
+      ]}>
+      <AppButton
+        title="Add New Address"
+        leftIcon="add-circle-outline"
+        onPress={() => router.push('/address/form')}
+      />
+    </View>
+  );
+
   return (
-    <ScreenContainer>
+    <ScreenContainer edges={['left', 'right', 'bottom']} stickyFooter={stickyFooter}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={addressesQuery.isRefetching}
@@ -119,15 +136,15 @@ export default function AddressesScreen() {
             tintColor={colors.primary}
           />
         }>
-        <AppButton title="Add New Address" onPress={() => router.push('/address/form')} />
-
         {activeAddress ? (
           <View
             style={[
               styles.activeBanner,
-              { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+              { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
             ]}>
-            <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
+            <View style={[styles.activePinWrap, { backgroundColor: colors.primary }]}>
+              <Ionicons name="checkmark" size={16} color="#FFFFFF" />
+            </View>
             <View style={styles.activeBannerCopy}>
               <Text style={[styles.activeBannerTitle, { color: colors.text }]}>
                 Delivering to: {activeAddress.label} ({activeAddress.recipient_name})
@@ -147,6 +164,7 @@ export default function AddressesScreen() {
               styles.errorBox,
               { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
             ]}>
+            <Ionicons name="alert-circle" size={18} color={colors.danger} />
             <Text style={[styles.errorText, { color: colors.danger }]}>{actionError}</Text>
           </View>
         ) : null}
@@ -160,35 +178,79 @@ export default function AddressesScreen() {
         ) : (
           addresses.map((addr) => {
             const isSelected = activeAddress?.id === addr.id;
-            const iconName = LABEL_ICONS[addr.label] ?? 'location-outline';
+            const iconName = LABEL_ICONS[addr.label] ?? 'location';
 
             return (
-              <Pressable
+              <View
                 key={addr.id}
-                onPress={() => handleSelect(addr)}
-                accessibilityRole="button"
-                accessibilityLabel={`Select ${addr.label} address`}
                 style={[
                   styles.card,
+                  AppShadows.xs,
                   {
                     backgroundColor: colors.surface,
                     borderColor: isSelected ? colors.primary : colors.border,
+                    borderWidth: isSelected ? 1.5 : 1,
                   },
                 ]}>
                 <View style={styles.cardTop}>
-                  <View style={styles.labelRow}>
-                    <Ionicons name={iconName} size={18} color={colors.primary} />
-                    <Text style={[styles.label, { color: colors.text }]}>{addr.label}</Text>
-                    {addr.is_default ? (
-                      <View style={[styles.badge, { backgroundColor: colors.primarySoft }]}>
-                        <Text style={[styles.badgeText, { color: colors.primary }]}>Default</Text>
+                  <Pressable
+                    onPress={() => handleSelect(addr)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Select ${addr.label} address`}
+                    style={styles.cardSelectArea}>
+                    <View
+                      style={[
+                        styles.labelIconWrap,
+                        { backgroundColor: isSelected ? colors.primarySoft : colors.surfaceMuted },
+                      ]}>
+                      <Ionicons
+                        name={iconName}
+                        size={18}
+                        color={isSelected ? colors.primary : colors.textSecondary}
+                      />
+                    </View>
+                    <View style={styles.cardBodyCopy}>
+                      <View style={styles.labelRow}>
+                        <Text style={[styles.label, { color: colors.text }]}>{addr.label}</Text>
+                        {addr.is_default ? <StatusPill label="Default" tone="info" /> : null}
+                        {isSelected ? <StatusPill label="Selected" tone="success" /> : null}
                       </View>
-                    ) : null}
-                    {isSelected ? (
-                      <View style={[styles.badge, { backgroundColor: colors.successSoft }]}>
-                        <Text style={[styles.badgeText, { color: colors.success }]}>Selected</Text>
-                      </View>
-                    ) : null}
+                      <Text style={[styles.recipient, { color: colors.text }]}>
+                        {addr.recipient_name} • {addr.phone}
+                      </Text>
+                      <Text style={[styles.addressText, { color: colors.textSecondary }]}>
+                        {formatAddressSummary(addr)}
+                      </Text>
+                      {addr.delivery_instructions ? (
+                        <Text style={[styles.instructions, { color: colors.textMuted }]}>
+                          Instructions: {addr.delivery_instructions}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                </View>
+
+                <View style={[styles.cardFooter, { borderTopColor: colors.border }]}>
+                  <View style={styles.footerLeft}>
+                    {!addr.is_default ? (
+                      <Pressable
+                        onPress={() => defaultMutation.mutate(addr.id)}
+                        disabled={defaultMutation.isPending}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Set ${addr.label} as default`}
+                        style={[
+                          styles.footerBtn,
+                          { backgroundColor: colors.primarySoft },
+                        ]}>
+                        <Text style={[styles.setDefaultText, { color: colors.primary }]}>
+                          Set as Default
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <Text style={[styles.defaultHint, { color: colors.textMuted }]}>
+                        Primary delivery address
+                      </Text>
+                    )}
                   </View>
 
                   <View style={styles.actionsRow}>
@@ -197,44 +259,21 @@ export default function AddressesScreen() {
                         router.push({ pathname: '/address/form', params: { id: addr.id } })
                       }
                       accessibilityRole="button"
-                      accessibilityLabel={`Edit ${addr.label}`}>
-                      <Ionicons name="create-outline" size={20} color={colors.primary} />
+                      accessibilityLabel={`Edit ${addr.label}`}
+                      style={[styles.iconActionBtn, { backgroundColor: colors.surfaceMuted }]}>
+                      <Ionicons name="create-outline" size={17} color={colors.primary} />
                     </Pressable>
                     <Pressable
                       onPress={() => deleteMutation.mutate(addr.id)}
                       disabled={deleteMutation.isPending}
                       accessibilityRole="button"
-                      accessibilityLabel={`Delete ${addr.label}`}>
-                      <Ionicons name="trash-outline" size={20} color={colors.danger} />
+                      accessibilityLabel={`Delete ${addr.label}`}
+                      style={[styles.iconActionBtn, { backgroundColor: colors.dangerSoft }]}>
+                      <Ionicons name="trash-outline" size={17} color={colors.danger} />
                     </Pressable>
                   </View>
                 </View>
-
-                <Text style={[styles.recipient, { color: colors.text }]}>
-                  {addr.recipient_name} • {addr.phone}
-                </Text>
-                <Text style={[styles.addressText, { color: colors.textSecondary }]}>
-                  {formatAddressSummary(addr)}
-                </Text>
-                {addr.delivery_instructions ? (
-                  <Text style={[styles.instructions, { color: colors.textMuted }]}>
-                    Instructions: {addr.delivery_instructions}
-                  </Text>
-                ) : null}
-
-                {!addr.is_default ? (
-                  <Pressable
-                    onPress={() => defaultMutation.mutate(addr.id)}
-                    disabled={defaultMutation.isPending}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Set ${addr.label} as default`}
-                    style={styles.setDefaultBtn}>
-                    <Text style={[styles.setDefaultText, { color: colors.primary }]}>
-                      Set as Default
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </Pressable>
+              </View>
             );
           })
         )}
@@ -252,59 +291,129 @@ const styles = StyleSheet.create({
   activeBanner: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: AppSpacing.md,
+    padding: AppSpacing.md,
+    borderRadius: AppRadius.lg,
+    borderWidth: 1,
+  },
+  activePinWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeBannerCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  activeBannerTitle: {
+    ...AppTypography.bodySmall,
+    fontWeight: '700',
+  },
+  activeBannerSub: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: AppSpacing.sm,
     padding: AppSpacing.md,
     borderRadius: AppRadius.md,
     borderWidth: 1,
   },
-  activeBannerCopy: { flex: 1, gap: 2 },
-  activeBannerTitle: { ...AppTypography.bodySmall, fontWeight: '700' },
-  activeBannerSub: { ...AppTypography.caption },
-  errorBox: {
-    padding: AppSpacing.md,
-    borderRadius: AppRadius.md,
-    borderWidth: 1,
+  errorText: {
+    ...AppTypography.bodySmall,
+    flex: 1,
   },
-  errorText: { ...AppTypography.bodySmall },
   card: {
     padding: AppSpacing.lg,
-    borderRadius: AppRadius.lg,
-    borderWidth: 1.5,
-    gap: AppSpacing.xs,
+    borderRadius: AppRadius.xl,
+    gap: AppSpacing.md,
   },
   cardTop: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  cardSelectArea: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: AppSpacing.md,
+  },
+  labelIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: AppRadius.md,
     alignItems: 'center',
-    gap: AppSpacing.sm,
+    justifyContent: 'center',
+  },
+  cardBodyCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
   },
   labelRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: AppSpacing.xs + 2,
     flexWrap: 'wrap',
+  },
+  label: {
+    ...AppTypography.title,
+  },
+  recipient: {
+    ...AppTypography.bodySmall,
+    fontWeight: '600',
+  },
+  addressText: {
+    ...AppTypography.bodySmall,
+  },
+  instructions: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+  },
+  cardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: AppSpacing.sm + 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  footerLeft: {
     flex: 1,
   },
-  label: { ...AppTypography.title },
-  badge: {
-    paddingHorizontal: AppSpacing.sm,
-    paddingVertical: 2,
-    borderRadius: AppRadius.pill,
-  },
-  badgeText: { ...AppTypography.caption, fontWeight: '700' },
-  actionsRow: {
-    flexDirection: 'row',
-    gap: AppSpacing.md,
-  },
-  recipient: { ...AppTypography.bodySmall, fontWeight: '600' },
-  addressText: { ...AppTypography.bodySmall },
-  instructions: { ...AppTypography.caption },
-  setDefaultBtn: {
+  footerBtn: {
     alignSelf: 'flex-start',
-    marginTop: AppSpacing.xs,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 6,
+    borderRadius: AppRadius.pill,
   },
   setDefaultText: {
     ...AppTypography.caption,
     fontWeight: '700',
+  },
+  defaultHint: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    gap: AppSpacing.sm,
+  },
+  iconActionBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: AppRadius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stickyFooter: {
+    paddingHorizontal: AppSpacing.lg,
+    paddingVertical: AppSpacing.md,
+    borderTopWidth: 1,
+    width: '100%',
   },
 });

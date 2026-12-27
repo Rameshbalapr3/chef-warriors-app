@@ -7,6 +7,7 @@ import { RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
+import { StatusPill } from '@/components/ui/StatusPill';
 import { useAuth } from '@/features/auth/AuthContext';
 import { RequireAuth } from '@/features/auth/RequireAuth';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
@@ -17,7 +18,7 @@ import {
 import { useOrderDetailRealtime } from '@/features/orders/useOrderRealtime';
 import { TrackingMap } from '@/features/tracking/TrackingMap';
 import { fetchOrderDetail } from '@/services/orderService';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
 const DRIVER_WAITING_MESSAGE =
@@ -117,6 +118,8 @@ export default function TrackingScreen() {
   return (
     <ScreenContainer
       scrollable
+      edges={['left', 'right', 'bottom']}
+      contentStyle={styles.scrollContent}
       refreshControl={
         <RefreshControl
           refreshing={detailQuery.isRefetching}
@@ -124,7 +127,7 @@ export default function TrackingScreen() {
           tintColor={colors.primary}
         />
       }>
-      {/* Honest Map / Live Location Banner (only real coordinates, never fake tracking) */}
+      {/* Honest Map / Live Location Banner */}
       <TrackingMap
         restaurantCoords={restaurantCoords}
         destinationCoords={destinationCoords}
@@ -142,12 +145,16 @@ export default function TrackingScreen() {
       <View
         style={[
           styles.card,
+          AppShadows.sm,
           {
             backgroundColor: terminalEvent ? colors.dangerSoft : colors.surface,
             borderColor: terminalEvent ? colors.danger : colors.border,
           },
         ]}>
-        <Text style={[styles.orderNum, { color: colors.textMuted }]}>{order.order_number}</Text>
+        <View style={styles.statusTopRow}>
+          <Text style={[styles.orderNum, { color: colors.textMuted }]}>{order.order_number}</Text>
+          <StatusPill label={statusMeta.label} tone={statusMeta.tone} showDot={!terminalEvent} />
+        </View>
         <Text
           style={[
             styles.statusHeadline,
@@ -167,7 +174,7 @@ export default function TrackingScreen() {
           <View
             style={[
               styles.honestBanner,
-              { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+              { backgroundColor: colors.surfaceTint, borderColor: colors.border },
             ]}>
             <Ionicons name="information-circle-outline" size={18} color={colors.primary} />
             <Text style={[styles.honestText, { color: colors.textSecondary }]}>
@@ -177,71 +184,119 @@ export default function TrackingScreen() {
         ) : null}
       </View>
 
-      {/* Live 6-Stage Order Timeline + Cancelled / Rejected handling */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      {/* Live 6-Stage Order Timeline */}
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
         <Text style={[styles.sectionTitle, { color: colors.text }]}>Live Order Stages</Text>
-        {stages.map((stage) => (
-          <View key={stage.status} style={styles.timelineRow}>
-            <Ionicons
-              name={
-                stage.completed
-                  ? 'checkmark-circle'
-                  : stage.isCurrent
-                    ? 'radio-button-on'
-                    : 'ellipse-outline'
-              }
-              size={20}
-              color={
-                stage.completed
-                  ? colors.success
-                  : stage.isCurrent
-                    ? colors.primary
-                    : colors.textMuted
-              }
-            />
-            <View style={styles.timelineCopy}>
-              <Text
-                style={[
-                  styles.timelineLabel,
-                  { color: stage.completed ? colors.text : colors.textMuted },
-                ]}>
-                {stage.label}
-              </Text>
-              {stage.timestamp ? (
-                <Text style={[styles.timelineTime, { color: colors.textSecondary }]}>
-                  {new Date(stage.timestamp).toLocaleTimeString()}
-                </Text>
-              ) : null}
-            </View>
-          </View>
-        ))}
+        <View style={styles.timelineStack}>
+          {stages.map((stage, idx) => {
+            const isLast = idx === stages.length - 1 && !terminalEvent;
+            const nodeColor = stage.completed
+              ? colors.success
+              : stage.isCurrent
+                ? colors.primary
+                : colors.borderStrong;
+            const lineColor = stage.completed ? colors.success : colors.border;
 
-        {terminalEvent ? (
-          <View style={styles.timelineRow}>
-            <Ionicons name="close-circle" size={20} color={colors.danger} />
-            <View style={styles.timelineCopy}>
-              <Text style={[styles.timelineLabel, { color: colors.danger }]}>
-                {terminalEvent.label}
-              </Text>
-              {terminalEvent.timestamp ? (
-                <Text style={[styles.timelineTime, { color: colors.textSecondary }]}>
-                  {new Date(terminalEvent.timestamp).toLocaleTimeString()}
+            return (
+              <View key={stage.status} style={styles.timelineRow}>
+                <View style={styles.timelineRail}>
+                  <View
+                    style={[
+                      styles.timelineNode,
+                      {
+                        backgroundColor: stage.completed
+                          ? colors.successSoft
+                          : stage.isCurrent
+                            ? colors.primarySoft
+                            : colors.surfaceMuted,
+                        borderColor: nodeColor,
+                      },
+                    ]}>
+                    <Ionicons
+                      name={
+                        stage.completed
+                          ? 'checkmark'
+                          : stage.isCurrent
+                            ? 'ellipse'
+                            : 'ellipse-outline'
+                      }
+                      size={stage.completed ? 14 : 10}
+                      color={nodeColor}
+                    />
+                  </View>
+                  {!isLast ? (
+                    <View style={[styles.timelineConnector, { backgroundColor: lineColor }]} />
+                  ) : null}
+                </View>
+
+                <View style={styles.timelineCopy}>
+                  <Text
+                    style={[
+                      styles.timelineLabel,
+                      { color: stage.completed || stage.isCurrent ? colors.text : colors.textMuted },
+                    ]}>
+                    {stage.label}
+                  </Text>
+                  {stage.timestamp ? (
+                    <Text style={[styles.timelineTime, { color: colors.textSecondary }]}>
+                      {new Date(stage.timestamp).toLocaleTimeString()}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+            );
+          })}
+
+          {terminalEvent ? (
+            <View style={styles.timelineRow}>
+              <View style={styles.timelineRail}>
+                <View
+                  style={[
+                    styles.timelineNode,
+                    { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
+                  ]}>
+                  <Ionicons name="close" size={14} color={colors.danger} />
+                </View>
+              </View>
+              <View style={styles.timelineCopy}>
+                <Text style={[styles.timelineLabel, { color: colors.danger }]}>
+                  {terminalEvent.label}
                 </Text>
-              ) : null}
-              {terminalEvent.reason ? (
-                <Text style={[styles.timelineTime, { color: colors.danger }]}>
-                  {terminalEvent.reason}
-                </Text>
-              ) : null}
+                {terminalEvent.timestamp ? (
+                  <Text style={[styles.timelineTime, { color: colors.textSecondary }]}>
+                    {new Date(terminalEvent.timestamp).toLocaleTimeString()}
+                  </Text>
+                ) : null}
+                {terminalEvent.reason ? (
+                  <Text style={[styles.timelineTime, { color: colors.danger }]}>
+                    {terminalEvent.reason}
+                  </Text>
+                ) : null}
+              </View>
             </View>
-          </View>
-        ) : null}
+          ) : null}
+        </View>
       </View>
 
       {/* Destination */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Delivering To</Text>
-        <Text style={[styles.meta, { color: colors.text }]}>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.destHeader}>
+          <View style={[styles.destIcon, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="location" size={16} color={colors.primary} />
+          </View>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>Delivering To</Text>
+        </View>
+        <Text style={[styles.destRecipient, { color: colors.text }]}>
           {order.address_snapshot.label} • {order.address_snapshot.recipient_name}
         </Text>
         <Text style={[styles.meta, { color: colors.textSecondary }]}>
@@ -252,6 +307,7 @@ export default function TrackingScreen() {
       <AppButton
         title="View Order Details & Receipt"
         variant="outline"
+        leftIcon="receipt-outline"
         onPress={() => router.push({ pathname: '/order/[id]', params: { id: order.id } })}
       />
     </ScreenContainer>
@@ -259,15 +315,26 @@ export default function TrackingScreen() {
 }
 
 const styles = StyleSheet.create({
+  scrollContent: {
+    paddingTop: AppSpacing.md,
+    paddingBottom: AppSpacing.xxl,
+    gap: AppSpacing.md,
+  },
   card: {
     padding: AppSpacing.lg,
-    borderRadius: AppRadius.lg,
+    borderRadius: AppRadius.xl,
     borderWidth: 1,
     gap: AppSpacing.sm,
   },
+  statusTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: AppSpacing.sm,
+  },
   orderNum: { ...AppTypography.caption, fontWeight: '700' },
-  statusHeadline: { ...AppTypography.h2 },
-  updatedText: { ...AppTypography.caption },
+  statusHeadline: { ...AppTypography.h1 },
+  updatedText: { ...AppTypography.caption, fontWeight: '500' },
   reasonText: { ...AppTypography.bodySmall, fontWeight: '600' },
   honestBanner: {
     flexDirection: 'row',
@@ -276,17 +343,56 @@ const styles = StyleSheet.create({
     padding: AppSpacing.md,
     borderRadius: AppRadius.md,
     borderWidth: 1,
+    marginTop: 2,
   },
   honestText: { ...AppTypography.bodySmall, flex: 1 },
-  sectionTitle: { ...AppTypography.title },
+  sectionTitle: { ...AppTypography.h3 },
+  timelineStack: {
+    marginTop: AppSpacing.xs,
+  },
   timelineRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'stretch',
     gap: AppSpacing.md,
-    paddingVertical: AppSpacing.xs,
   },
-  timelineCopy: { flex: 1 },
-  timelineLabel: { ...AppTypography.body, fontWeight: '600' },
-  timelineTime: { ...AppTypography.caption },
+  timelineRail: {
+    width: 26,
+    alignItems: 'center',
+  },
+  timelineNode: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timelineConnector: {
+    width: 2,
+    flex: 1,
+    minHeight: 16,
+    marginVertical: 2,
+  },
+  timelineCopy: {
+    flex: 1,
+    paddingBottom: AppSpacing.md,
+    gap: 2,
+    justifyContent: 'center',
+  },
+  timelineLabel: { ...AppTypography.body, fontWeight: '700' },
+  timelineTime: { ...AppTypography.caption, fontWeight: '500' },
+  destHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+  },
+  destIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: AppRadius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  destRecipient: { ...AppTypography.body, fontWeight: '700' },
   meta: { ...AppTypography.bodySmall },
 });

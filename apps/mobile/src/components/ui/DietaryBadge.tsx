@@ -1,13 +1,14 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import type { DietaryLabel } from '@/types/database';
 
 interface DietaryBadgeProps {
   label?: DietaryLabel | null;
   showText?: boolean;
+  size?: 'sm' | 'md';
 }
 
 const LABELS: Record<DietaryLabel, string> = {
@@ -20,7 +21,7 @@ const LABELS: Record<DietaryLabel, string> = {
 /**
  * Renders a dietary indicator ONLY when explicitly supplied by backend product data.
  */
-export function DietaryBadge({ label, showText = false }: DietaryBadgeProps) {
+export function DietaryBadge({ label, showText = false, size = 'md' }: DietaryBadgeProps) {
   const { colors } = useAppTheme();
   if (!label) return null;
 
@@ -32,13 +33,40 @@ export function DietaryBadge({ label, showText = false }: DietaryBadgeProps) {
   };
 
   const color = toneMap[label];
+  const boxDim = size === 'sm' ? 14 : 16;
+  const dotDim = size === 'sm' ? 6 : 8;
+  const isNonVeg = label === 'non_veg';
 
   return (
     <View style={styles.row} accessibilityLabel={LABELS[label]}>
-      <View style={[styles.box, { borderColor: color }]}>
-        <View style={[styles.dot, { backgroundColor: color }]} />
+      <View
+        style={[
+          styles.box,
+          {
+            width: boxDim,
+            height: boxDim,
+            borderColor: color,
+            backgroundColor: colors.surface,
+          },
+        ]}>
+        <View
+          style={[
+            styles.dot,
+            isNonVeg ? styles.nonVegMark : null,
+            {
+              width: dotDim,
+              height: dotDim,
+              borderRadius: isNonVeg ? 2 : dotDim / 2,
+              backgroundColor: color,
+            },
+          ]}
+        />
       </View>
-      {showText ? <Text style={[styles.text, { color }]}>{LABELS[label]}</Text> : null}
+      {showText ? (
+        <View style={[styles.textPill, { backgroundColor: `${color}14` }]}>
+          <Text style={[styles.text, { color }]}>{LABELS[label]}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -47,23 +75,25 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: AppSpacing.xs,
+    gap: AppSpacing.xs + 2,
   },
   box: {
-    width: 16,
-    height: 16,
     borderWidth: 1.5,
-    borderRadius: 3,
+    borderRadius: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+  dot: {},
+  nonVegMark: {
+    transform: [{ rotate: '45deg' }],
+  },
+  textPill: {
+    paddingHorizontal: AppSpacing.sm,
+    paddingVertical: 2,
+    borderRadius: AppRadius.pill,
   },
   text: {
     ...AppTypography.caption,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 });

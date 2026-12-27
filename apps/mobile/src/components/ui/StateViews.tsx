@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { AppButton } from './AppButton';
 
@@ -10,8 +10,10 @@ export function LoadingState({ message = 'Loading...' }: { message?: string }) {
   const { colors } = useAppTheme();
   return (
     <View style={styles.center}>
-      <ActivityIndicator size="large" color={colors.primary} />
-      <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{message}</Text>
+      <View style={[styles.loaderBadge, { backgroundColor: colors.primarySoft }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+      <Text style={[styles.loadingTitle, { color: colors.text }]}>{message}</Text>
     </View>
   );
 }
@@ -32,13 +34,24 @@ export function EmptyState({
   const { colors } = useAppTheme();
   return (
     <View style={styles.center}>
-      <View style={[styles.iconWrap, { backgroundColor: colors.surfaceMuted }]}>
-        <Ionicons name={icon} size={28} color={colors.textMuted} />
+      <View style={[styles.iconOuterRing, { backgroundColor: colors.primarySoft }]}>
+        <View
+          style={[
+            styles.iconWrap,
+            { backgroundColor: colors.surface, borderColor: colors.primaryBorder },
+          ]}>
+          <Ionicons name={icon} size={30} color={colors.primary} />
+        </View>
       </View>
       <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
       <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{message}</Text>
       {actionLabel && onAction ? (
-        <AppButton title={actionLabel} onPress={onAction} fullWidth={false} style={styles.action} />
+        <AppButton
+          title={actionLabel}
+          onPress={onAction}
+          fullWidth={false}
+          style={styles.action}
+        />
       ) : null}
     </View>
   );
@@ -56,13 +69,25 @@ export function ErrorState({
   const { colors } = useAppTheme();
   return (
     <View style={styles.center}>
-      <View style={[styles.iconWrap, { backgroundColor: colors.dangerSoft }]}>
-        <Ionicons name="alert-circle-outline" size={28} color={colors.danger} />
+      <View style={[styles.iconOuterRing, { backgroundColor: colors.dangerSoft }]}>
+        <View
+          style={[
+            styles.iconWrap,
+            { backgroundColor: colors.surface, borderColor: colors.dangerSoft },
+          ]}>
+          <Ionicons name="alert-circle-outline" size={30} color={colors.danger} />
+        </View>
       </View>
       <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
       <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{message}</Text>
       {onRetry ? (
-        <AppButton title="Try Again" onPress={onRetry} fullWidth={false} style={styles.action} />
+        <AppButton
+          title="Try Again"
+          onPress={onRetry}
+          leftIcon="refresh-outline"
+          fullWidth={false}
+          style={styles.action}
+        />
       ) : null}
     </View>
   );
@@ -74,9 +99,12 @@ export function ConfigNoticeBanner() {
     <View
       style={[
         styles.banner,
+        AppShadows.xs,
         { backgroundColor: colors.warningSoft, borderColor: colors.warning },
       ]}>
-      <Ionicons name="information-circle-outline" size={20} color={colors.warning} />
+      <View style={[styles.bannerIcon, { backgroundColor: colors.surface }]}>
+        <Ionicons name="information-circle" size={18} color={colors.warning} />
+      </View>
       <View style={styles.bannerTextWrap}>
         <Text style={[styles.bannerTitle, { color: colors.text }]}>
           Backend configuration pending
@@ -98,34 +126,60 @@ const styles = StyleSheet.create({
     padding: AppSpacing.xxl,
     gap: AppSpacing.sm,
   },
-  iconWrap: {
-    width: 56,
-    height: 56,
-    borderRadius: AppRadius.pill,
+  loaderBadge: {
+    width: 68,
+    height: 68,
+    borderRadius: AppRadius.xl,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: AppSpacing.xs,
   },
+  loadingTitle: {
+    ...AppTypography.bodyMedium,
+  },
+  iconOuterRing: {
+    width: 84,
+    height: 84,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: AppSpacing.sm,
+  },
+  iconWrap: {
+    width: 62,
+    height: 62,
+    borderRadius: AppRadius.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   title: {
-    ...AppTypography.h3,
+    ...AppTypography.h2,
     textAlign: 'center',
   },
   subtitle: {
     ...AppTypography.body,
     textAlign: 'center',
-    maxWidth: 320,
+    maxWidth: 300,
   },
   action: {
-    marginTop: AppSpacing.sm,
-    minWidth: 160,
+    marginTop: AppSpacing.md,
+    minWidth: 180,
   },
   banner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: AppSpacing.sm,
+    gap: AppSpacing.md,
     padding: AppSpacing.md,
     borderRadius: AppRadius.md,
     borderWidth: 1,
+  },
+  bannerIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: AppRadius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   bannerTextWrap: {
     flex: 1,
@@ -137,5 +191,6 @@ const styles = StyleSheet.create({
   },
   bannerBody: {
     ...AppTypography.caption,
+    fontWeight: '400',
   },
 });

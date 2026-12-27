@@ -4,7 +4,7 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 
 import { env } from '@/lib/env';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import type { DriverLocation } from '@/types/database';
 
@@ -35,9 +35,22 @@ export function TrackingMap({
       <View
         style={[
           styles.fallbackCard,
-          { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
-        <Ionicons name="map-outline" size={32} color={colors.textMuted} />
+        <View style={styles.routeHeader}>
+          <View style={[styles.nodeBadge, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="restaurant" size={18} color={colors.primary} />
+          </View>
+          <View style={[styles.routeTrack, { backgroundColor: colors.borderStrong }]} />
+          <View style={[styles.midBadge, { backgroundColor: colors.darkSurface }]}>
+            <Ionicons name="map-outline" size={18} color="#FFFFFF" />
+          </View>
+          <View style={[styles.routeTrack, { backgroundColor: colors.borderStrong }]} />
+          <View style={[styles.nodeBadge, { backgroundColor: colors.successSoft }]}>
+            <Ionicons name="home" size={18} color={colors.success} />
+          </View>
+        </View>
         <Text style={[styles.fallbackText, { color: colors.textSecondary }]}>
           {statusMessage}
         </Text>
@@ -46,7 +59,7 @@ export function TrackingMap({
   }
 
   return (
-    <View style={[styles.mapWrap, { borderColor: colors.border }]}>
+    <View style={[styles.mapWrap, AppShadows.xs, { borderColor: colors.border }]}>
       <MapView
         style={styles.map}
         provider={env.googleMapsApiKey ? PROVIDER_GOOGLE : undefined}
@@ -63,7 +76,7 @@ export function TrackingMap({
               longitude: restaurantCoords.longitude,
             }}
             title={restaurantCoords.title}
-            pinColor="#C2410C"
+            pinColor="#E85D04"
           />
         ) : null}
 
@@ -74,7 +87,7 @@ export function TrackingMap({
               longitude: destinationCoords.longitude,
             }}
             title={destinationCoords.title}
-            pinColor="#15803D"
+            pinColor="#16794C"
           />
         ) : null}
 
@@ -91,7 +104,7 @@ export function TrackingMap({
       </MapView>
 
       {!driverLocation ? (
-        <View style={[styles.overlayNotice, { backgroundColor: colors.surface }]}>
+        <View style={[styles.overlayNotice, AppShadows.sm, { backgroundColor: colors.surface }]}>
           <Ionicons name="navigate-outline" size={16} color={colors.primary} />
           <Text style={[styles.overlayText, { color: colors.textSecondary }]}>{statusMessage}</Text>
         </View>
@@ -103,7 +116,7 @@ export function TrackingMap({
 const styles = StyleSheet.create({
   mapWrap: {
     height: 240,
-    borderRadius: AppRadius.lg,
+    borderRadius: AppRadius.xl,
     overflow: 'hidden',
     borderWidth: 1,
   },
@@ -111,17 +124,42 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   fallbackCard: {
-    height: 200,
-    borderRadius: AppRadius.lg,
+    minHeight: 190,
+    borderRadius: AppRadius.xl,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: AppSpacing.lg,
-    gap: AppSpacing.sm,
+    padding: AppSpacing.xl,
+    gap: AppSpacing.md,
+  },
+  routeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: '80%',
+    maxWidth: 260,
+  },
+  nodeBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  midBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  routeTrack: {
+    flex: 1,
+    height: 2,
   },
   fallbackText: {
     ...AppTypography.bodySmall,
     textAlign: 'center',
+    maxWidth: 320,
   },
   overlayNotice: {
     position: 'absolute',
@@ -130,10 +168,9 @@ const styles = StyleSheet.create({
     bottom: AppSpacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: AppSpacing.xs,
-    padding: AppSpacing.sm,
+    gap: AppSpacing.xs + 2,
+    padding: AppSpacing.sm + 2,
     borderRadius: AppRadius.md,
-    opacity: 0.95,
   },
   overlayText: {
     ...AppTypography.caption,

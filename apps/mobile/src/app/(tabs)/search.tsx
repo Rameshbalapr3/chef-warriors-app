@@ -12,26 +12,32 @@ import {
   View,
 } from 'react-native';
 
+import { BottomFloatingCartBar } from '@/components/ui/BottomFloatingBar';
+import { DietaryBadge } from '@/components/ui/DietaryBadge';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
+import { MenuCardSkeleton } from '@/components/ui/Skeleton';
+import { EmptyState, ErrorState } from '@/components/ui/StateViews';
 import { ProductCard } from '@/features/menu/ProductCard';
 import {
   useCategoriesQuery,
   useProductsQuery,
   useRestaurantSettingsQuery,
 } from '@/features/menu/hooks';
-import { formatPaise } from '@/lib/money';
+import { getEffectiveProductPricePaise } from '@/lib/money';
 import { selectCartCount, selectCartSubtotalPaise, useCartStore } from '@/store/cartStore';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
-import type { DietaryLabel } from '@/types/database';
+import { useResponsive } from '@/theme/useResponsive';
+import type { DietaryLabel, Product } from '@/types/database';
 
 export default function MenuSearchScreen() {
   const { colors } = useAppTheme();
+  const { horizontalPadding, gridColumns } = useResponsive();
   const [query, setQuery] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [dietFilter, setDietFilter] = useState<DietaryLabel | null>(null);
   const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
 
   const settingsQuery = useRestaurantSettingsQuery();
   const categoriesQuery = useCategoriesQuery();
@@ -52,10 +58,49 @@ export default function MenuSearchScreen() {
 
   const currency = settingsQuery.data?.currency ?? 'INR';
   const cartItems = useCartStore((s) => s.items);
+  const addItem = useCartStore((s) => s.addItem);
+  const updateQuantity = useCartStore((s) => s.updateQuantity);
   const cartCount = selectCartCount(cartItems);
   const cartSubtotal = selectCartSubtotalPaise(cartItems);
   const isRefreshing =
     settingsQuery.isRefetching || categoriesQuery.isRefetching || productsQuery.isRefetching;
+
+  const hasActiveFilters = Boolean(query.trim() || selectedCategoryId || dietFilter || onlyAvailable);
+
+  const simpleCartItemByProductId = useMemo(() => {
+    const map = new Map<string, { key: string; quantity: number }>();
+    for (const item of cartItems) {
+      if (!item.variantId && item.addons.length === 0 && !item.specialInstructions) {
+        map.set(item.productId, { key: item.key, quantity: item.quantity });
+      }
+    }
+    return map;
+  }, [cartItems]);
+
+  const handleQuickAddOrOpen = (product: Product) => {
+    if (!product.is_available || (product.product_variants?.length ?? 0) > 0) {
+      router.push({ pathname: '/product/[id]', params: { id: product.id } });
+      return;
+    }
+    addItem({
+      productId: product.id,
+      productName: product.name,
+      imageUrl: product.images?.[0] ?? null,
+      dietaryLabel: product.dietary_label,
+      variantId: null,
+      variantName: null,
+      unitPricePaise: getEffectiveProductPricePaise(product),
+      addons: [],
+      quantity: 1,
+    });
+  };
+
+  const clearAllFilters = () => {
+    setQuery('');
+    setSelectedCategoryId(null);
+    setDietFilter(null);
+    setOnlyAvailable(false);
+  };
 
   const onRefresh = () => {
     void settingsQuery.refetch();
@@ -65,26 +110,59 @@ export default function MenuSearchScreen() {
 
   return (
     <ScreenContainer>
-      <View style={styles.searchBarWrap}>
-        <Text style={[styles.screenTitle, { color: colors.text }]}>Full Menu</Text>
+      <View style={[styles.headerSurface, { paddingHorizontal: horizontalPadding, borderBottomColor: colors.border }]}>
+        <View style={styles.titleRow}>
+          <View>
+            <Text style={[styles.screenTitle, { color: colors.text }]}>Full Menu</Text>
+            <Text style={[styles.screenSubtitle, { color: colors.textMuted }]}>
+              {filteredProducts.length}{' '}
+              {filteredProducts.length === 1 ? 'dish available' : 'dishes available'}
+            </Text>
+          </View>
+          {hasActiveFilters ? (
+            <Pressable
+              onPress={clearAllFilters}
+              accessibilityRole="button"
+              accessibilityLabel="Clear all filters"
+              style={[styles.resetPill, { backgroundColor: colors.primarySoft }]}>
+              <Ionicons name="refresh-outline" size={14} color={colors.primary} />
+              <Text style={[styles.resetText, { color: colors.primary }]}>Reset</Text>
+            </Pressable>
+          ) : null}
+        </View>
 
         <View
           style={[
             styles.searchInputRow,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            AppShadows.xs,
+            {
+              backgroundColor: colors.surface,
+              borderColor: searchFocused ? colors.primary : colors.borderStrong,
+              borderWidth: searchFocused ? 1.5 : 1,
+            },
           ]}>
-          <Ionicons name="search-outline" size={18} color={colors.textMuted} />
+          <Ionicons
+            name="search"
+            size={19}
+            color={searchFocused ? colors.primary : colors.textMuted}
+          />
           <TextInput
             value={query}
             onChangeText={setQuery}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
             placeholder="Search menu items..."
             placeholderTextColor={colors.textMuted}
             style={[styles.input, { color: colors.text }]}
             returnKeyType="search"
           />
           {query.length > 0 ? (
-            <Pressable onPress={() => setQuery('')} accessibilityLabel="Clear search">
-              <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+            <Pressable
+              onPress={() => setQuery('')}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search">
+              <Ionicons name="close-circle" size={19} color={colors.textMuted} />
             </Pressable>
           ) : null}
         </View>
@@ -93,20 +171,22 @@ export default function MenuSearchScreen() {
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            style={styles.horizontalScroll}
             contentContainerStyle={styles.categoriesRow}>
             <Pressable
               onPress={() => setSelectedCategoryId(null)}
+              accessibilityRole="button"
               style={[
-                styles.filterChip,
+                styles.categoryChip,
                 {
                   backgroundColor: selectedCategoryId === null ? colors.primary : colors.surface,
-                  borderColor: selectedCategoryId === null ? colors.primary : colors.border,
+                  borderColor: selectedCategoryId === null ? colors.primary : colors.borderStrong,
                 },
               ]}>
               <Text
                 style={[
-                  styles.filterText,
-                  { color: selectedCategoryId === null ? '#FFFFFF' : colors.textSecondary },
+                  styles.categoryText,
+                  { color: selectedCategoryId === null ? '#FFFFFF' : colors.text },
                 ]}>
                 All Categories
               </Text>
@@ -117,18 +197,15 @@ export default function MenuSearchScreen() {
                 <Pressable
                   key={cat.id}
                   onPress={() => setSelectedCategoryId(cat.id)}
+                  accessibilityRole="button"
                   style={[
-                    styles.filterChip,
+                    styles.categoryChip,
                     {
                       backgroundColor: active ? colors.primary : colors.surface,
-                      borderColor: active ? colors.primary : colors.border,
+                      borderColor: active ? colors.primary : colors.borderStrong,
                     },
                   ]}>
-                  <Text
-                    style={[
-                      styles.filterText,
-                      { color: active ? '#FFFFFF' : colors.textSecondary },
-                    ]}>
+                  <Text style={[styles.categoryText, { color: active ? '#FFFFFF' : colors.text }]}>
                     {cat.name}
                   </Text>
                 </Pressable>
@@ -144,13 +221,15 @@ export default function MenuSearchScreen() {
               <Pressable
                 key={label}
                 onPress={() => setDietFilter(active ? null : label)}
+                accessibilityRole="button"
                 style={[
                   styles.filterChip,
                   {
                     backgroundColor: active ? colors.primarySoft : colors.surface,
-                    borderColor: active ? colors.primary : colors.border,
+                    borderColor: active ? colors.primary : colors.borderStrong,
                   },
                 ]}>
+                <DietaryBadge label={label} size="sm" />
                 <Text
                   style={[
                     styles.filterText,
@@ -164,17 +243,23 @@ export default function MenuSearchScreen() {
 
           <Pressable
             onPress={() => setOnlyAvailable((prev) => !prev)}
+            accessibilityRole="button"
             style={[
               styles.filterChip,
               {
-                backgroundColor: onlyAvailable ? colors.primarySoft : colors.surface,
-                borderColor: onlyAvailable ? colors.primary : colors.border,
+                backgroundColor: onlyAvailable ? colors.successSoft : colors.surface,
+                borderColor: onlyAvailable ? colors.success : colors.borderStrong,
               },
             ]}>
+            <Ionicons
+              name={onlyAvailable ? 'checkmark-circle' : 'checkmark-circle-outline'}
+              size={15}
+              color={onlyAvailable ? colors.success : colors.textMuted}
+            />
             <Text
               style={[
                 styles.filterText,
-                { color: onlyAvailable ? colors.primary : colors.textSecondary },
+                { color: onlyAvailable ? colors.success : colors.textSecondary },
               ]}>
               In Stock
             </Text>
@@ -183,11 +268,17 @@ export default function MenuSearchScreen() {
       </View>
 
       <FlatList
+        key={`search-menu-${gridColumns}`}
         data={filteredProducts}
+        numColumns={gridColumns}
         keyExtractor={(item) => item.id}
+        style={styles.flatList}
+        showsVerticalScrollIndicator={false}
+        columnWrapperStyle={gridColumns > 1 ? styles.gridRow : undefined}
         contentContainerStyle={[
           styles.listContent,
-          cartCount > 0 ? { paddingBottom: 110 } : undefined,
+          { paddingHorizontal: horizontalPadding },
+          cartCount > 0 ? { paddingBottom: 112 } : undefined,
         ]}
         refreshControl={
           <RefreshControl
@@ -196,17 +287,35 @@ export default function MenuSearchScreen() {
             tintColor={colors.primary}
           />
         }
-        renderItem={({ item }) => (
-          <ProductCard
-            product={item}
-            currency={currency}
-            onPress={() => router.push({ pathname: '/product/[id]', params: { id: item.id } })}
-          />
-        )}
+        renderItem={({ item }) => {
+          const cartEntry = simpleCartItemByProductId.get(item.id);
+          return (
+            <ProductCard
+              product={item}
+              currency={currency}
+              style={gridColumns > 1 ? styles.gridCardItem : undefined}
+              inCartQuantity={cartEntry?.quantity ?? 0}
+              onQuickAdd={() => handleQuickAddOrOpen(item)}
+              onIncrement={
+                cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity + 1) : undefined
+              }
+              onDecrement={
+                cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity - 1) : undefined
+              }
+              onPress={() => router.push({ pathname: '/product/[id]', params: { id: item.id } })}
+            />
+          );
+        }}
         ItemSeparatorComponent={() => <View style={{ height: AppSpacing.md }} />}
         ListEmptyComponent={() => {
           if (productsQuery.isLoading) {
-            return <LoadingState message="Loading menu items..." />;
+            return (
+              <View style={styles.skeletonStack}>
+                <MenuCardSkeleton />
+                <MenuCardSkeleton />
+                <MenuCardSkeleton />
+              </View>
+            );
           }
           if (productsQuery.error || categoriesQuery.error) {
             return (
@@ -221,55 +330,90 @@ export default function MenuSearchScreen() {
               icon="search-outline"
               title="No matching dishes"
               message="Try a different keyword or clear your filters."
+              actionLabel={hasActiveFilters ? 'Clear Filters' : undefined}
+              onAction={hasActiveFilters ? clearAllFilters : undefined}
             />
           );
         }}
       />
 
-      {cartCount > 0 ? (
-        <Pressable
-          onPress={() => router.push('/cart')}
-          style={[styles.floatingCart, { backgroundColor: colors.primary }]}>
-          <View>
-            <Text style={styles.floatingCount}>
-              {cartCount} {cartCount === 1 ? 'item' : 'items'}
-            </Text>
-            <Text style={styles.floatingTotal}>{formatPaise(cartSubtotal, currency)}</Text>
-          </View>
-          <View style={styles.floatingCtaRow}>
-            <Text style={styles.floatingCta}>View Cart</Text>
-            <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-          </View>
-        </Pressable>
-      ) : null}
+      <BottomFloatingCartBar
+        itemCount={cartCount}
+        subtotalPaise={cartSubtotal}
+        currency={currency}
+        onPress={() => router.push('/cart')}
+      />
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  searchBarWrap: {
-    padding: AppSpacing.lg,
-    paddingBottom: AppSpacing.sm,
-    gap: AppSpacing.sm,
+  headerSurface: {
+    paddingHorizontal: AppSpacing.lg,
+    paddingTop: AppSpacing.md,
+    paddingBottom: AppSpacing.md,
+    gap: AppSpacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    width: '100%',
+    minWidth: 0,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: AppSpacing.md,
   },
   screenTitle: {
-    ...AppTypography.h2,
+    ...AppTypography.h1,
+  },
+  screenSubtitle: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+  },
+  resetPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 6,
+    borderRadius: AppRadius.pill,
+  },
+  resetText: {
+    ...AppTypography.caption,
+    fontWeight: '700',
   },
   searchInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: AppSpacing.sm,
     paddingHorizontal: AppSpacing.md,
-    minHeight: 46,
-    borderRadius: AppRadius.md,
-    borderWidth: 1,
+    height: 48,
+    borderRadius: AppRadius.lg,
+    width: '100%',
   },
   input: {
     flex: 1,
+    minWidth: 0,
     ...AppTypography.body,
+  },
+  horizontalScroll: {
+    width: '100%',
+    maxWidth: '100%',
+    flexGrow: 0,
   },
   categoriesRow: {
     gap: AppSpacing.sm,
+    paddingRight: AppSpacing.sm,
+  },
+  categoryChip: {
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: AppSpacing.sm,
+    borderRadius: AppRadius.pill,
+    borderWidth: 1,
+  },
+  categoryText: {
+    ...AppTypography.bodySmall,
+    fontWeight: '700',
   },
   filtersRow: {
     flexDirection: 'row',
@@ -277,6 +421,9 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: AppSpacing.md,
     paddingVertical: AppSpacing.xs + 2,
     borderRadius: AppRadius.pill,
@@ -284,43 +431,26 @@ const styles = StyleSheet.create({
   },
   filterText: {
     ...AppTypography.caption,
-    fontWeight: '600',
+    fontWeight: '700',
+  },
+  flatList: {
+    flex: 1,
+    width: '100%',
+    minWidth: 0,
   },
   listContent: {
-    padding: AppSpacing.lg,
     paddingTop: AppSpacing.sm,
+    paddingBottom: 32,
     flexGrow: 1,
+    width: '100%',
   },
-  floatingCart: {
-    position: 'absolute',
-    left: AppSpacing.lg,
-    right: AppSpacing.lg,
-    bottom: AppSpacing.lg,
-    borderRadius: AppRadius.lg,
-    paddingHorizontal: AppSpacing.lg,
-    paddingVertical: AppSpacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+  gridRow: {
+    gap: AppSpacing.md,
   },
-  floatingCount: {
-    color: '#FED7AA',
-    fontSize: 12,
-    fontWeight: '600',
+  gridCardItem: {
+    flex: 1,
   },
-  floatingTotal: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  floatingCtaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: AppSpacing.xs,
-  },
-  floatingCta: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
+  skeletonStack: {
+    gap: AppSpacing.md,
   },
 });

@@ -312,7 +312,7 @@ export default function RestaurantSettingsPage() {
               Configure profile, opening hours, delivery zones, tax/packaging, and payment options.
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div className="page-header-actions">
             <button
               type="button"
               className="btn btn-outline"
@@ -568,17 +568,8 @@ export default function RestaurantSettingsPage() {
                     closed: false,
                   };
                   return (
-                    <div
-                      key={day}
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        gap: 10,
-                        paddingBottom: 6,
-                        borderBottom: '1px solid var(--border)',
-                      }}>
-                      <strong style={{ width: 96, fontSize: 13 }}>{WEEKDAY_LABELS[day]}</strong>
+                    <div key={day} className="hours-row">
+                      <strong className="hours-day-label">{WEEKDAY_LABELS[day]}</strong>
                       <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
                         <input
                           type="checkbox"
@@ -593,7 +584,7 @@ export default function RestaurantSettingsPage() {
                         Open
                       </label>
                       {!sched.closed ? (
-                        <>
+                        <div className="hours-times">
                           <input
                             type="time"
                             className="input"
@@ -619,7 +610,7 @@ export default function RestaurantSettingsPage() {
                               })
                             }
                           />
-                        </>
+                        </div>
                       ) : (
                         <span className="badge badge-danger">Closed All Day</span>
                       )}
@@ -658,7 +649,7 @@ export default function RestaurantSettingsPage() {
                     </button>
                   </div>
                 ))}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8, alignItems: 'center' }}>
+                <div className="holiday-form-row">
                   <input
                     type="date"
                     className="input"
@@ -800,7 +791,7 @@ export default function RestaurantSettingsPage() {
 
             {/* 4. Delivery Zones */}
             <section className="card" aria-label="Delivery Zones">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
                 <h2 style={{ margin: 0, fontSize: 18 }}>4. Delivery Zones (PIN Codes)</h2>
                 <button type="button" className="btn btn-outline" onClick={handleAddZone}>
                   <Plus size={14} />

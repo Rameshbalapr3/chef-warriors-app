@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -23,12 +24,20 @@ import {
   toAddressLabelOption,
 } from '@/services/addressService';
 import { useUiStore } from '@/store/uiStore';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
+import { useResponsive } from '@/theme/useResponsive';
+
+const LABEL_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
+  Home: 'home-outline',
+  Work: 'briefcase-outline',
+  Other: 'location-outline',
+};
 
 export default function AddressFormScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { colors } = useAppTheme();
+  const { isCompactPhone, horizontalPadding } = useResponsive();
   const { user, profile } = useAuth();
   const qc = useQueryClient();
   const setSelectedAddressId = useUiStore((s) => s.setSelectedAddressId);
@@ -119,20 +128,50 @@ export default function AddressFormScreen() {
     }
   };
 
+  const stickySaveFooter = (
+    <View
+      style={[
+        styles.stickyFooter,
+        AppShadows.floating,
+        {
+          paddingHorizontal: horizontalPadding,
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
+        },
+      ]}>
+      <AppButton
+        title={id ? 'Update Address' : 'Save Address'}
+        onPress={handleSubmit(onSubmit)}
+        loading={isSubmitting}
+      />
+    </View>
+  );
+
   return (
-    <ScreenContainer scrollable keyboardAvoiding>
+    <ScreenContainer
+      scrollable
+      keyboardAvoiding
+      edges={['left', 'right', 'bottom']}
+      contentStyle={styles.scrollContent}
+      stickyFooter={stickySaveFooter}>
       {serverError ? (
         <View
           style={[
             styles.errorBox,
             { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
           ]}>
+          <Ionicons name="alert-circle" size={18} color={colors.danger} />
           <Text style={[styles.errorText, { color: colors.danger }]}>{serverError}</Text>
         </View>
       ) : null}
 
-      <View style={styles.typeGroup}>
-        <Text style={[styles.typeLabel, { color: colors.text }]}>Address Type</Text>
+      <View
+        style={[
+          styles.sectionCard,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Save Address As</Text>
         <Controller
           control={control}
           name="label"
@@ -149,10 +188,15 @@ export default function AddressFormScreen() {
                     style={[
                       styles.chip,
                       {
-                        backgroundColor: selected ? colors.primarySoft : colors.surface,
-                        borderColor: selected ? colors.primary : colors.border,
+                        backgroundColor: selected ? colors.primarySoft : colors.surfaceElevated,
+                        borderColor: selected ? colors.primary : colors.borderStrong,
                       },
                     ]}>
+                    <Ionicons
+                      name={LABEL_ICONS[option] ?? 'location-outline'}
+                      size={16}
+                      color={selected ? colors.primary : colors.textSecondary}
+                    />
                     <Text
                       style={[
                         styles.chipText,
@@ -171,161 +215,179 @@ export default function AddressFormScreen() {
         ) : null}
       </View>
 
-      <Controller
-        control={control}
-        name="recipientName"
-        render={({ field: { onChange, onBlur, value } }) => (
-          <AppInput
-            label="Recipient Name"
-            placeholder="Full name"
-            value={value}
-            onBlur={onBlur}
-            onChangeText={onChange}
-            error={errors.recipientName?.message}
-          />
-        )}
-      />
+      <View
+        style={[
+          styles.sectionCard,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Contact Details</Text>
+        <Controller
+          control={control}
+          name="recipientName"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppInput
+              label="Recipient Name"
+              placeholder="Full name"
+              leftIcon="person-outline"
+              value={value}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              error={errors.recipientName?.message}
+            />
+          )}
+        />
 
-      <Controller
-        control={control}
-        name="phone"
-        render={({ field: { onChange, onBlur, value } }) => (
-          <AppInput
-            label="Phone Number"
-            placeholder="+919876543210"
-            keyboardType="phone-pad"
-            value={value}
-            onBlur={onBlur}
-            onChangeText={onChange}
-            error={errors.phone?.message}
-          />
-        )}
-      />
-
-      <Controller
-        control={control}
-        name="addressLine1"
-        render={({ field: { onChange, onBlur, value } }) => (
-          <AppInput
-            label="Address Line 1"
-            placeholder="House / Flat / Building No."
-            value={value}
-            onBlur={onBlur}
-            onChangeText={onChange}
-            error={errors.addressLine1?.message}
-          />
-        )}
-      />
-
-      <Controller
-        control={control}
-        name="addressLine2"
-        render={({ field: { onChange, onBlur, value } }) => (
-          <AppInput
-            label="Address Line 2 (Optional)"
-            placeholder="Street / Road / Apartment Wing"
-            value={value ?? ''}
-            onBlur={onBlur}
-            onChangeText={onChange}
-            error={errors.addressLine2?.message}
-          />
-        )}
-      />
-
-      <Controller
-        control={control}
-        name="landmark"
-        render={({ field: { onChange, onBlur, value } }) => (
-          <AppInput
-            label="Landmark (Optional)"
-            placeholder="Opposite park / near gate"
-            value={value ?? ''}
-            onBlur={onBlur}
-            onChangeText={onChange}
-            error={errors.landmark?.message}
-          />
-        )}
-      />
-
-      <Controller
-        control={control}
-        name="locality"
-        render={({ field: { onChange, onBlur, value } }) => (
-          <AppInput
-            label="Locality / Area"
-            placeholder="Neighborhood or sector"
-            value={value}
-            onBlur={onBlur}
-            onChangeText={onChange}
-            error={errors.locality?.message}
-          />
-        )}
-      />
-
-      <View style={styles.rowTwo}>
-        <View style={styles.half}>
-          <Controller
-            control={control}
-            name="city"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <AppInput
-                label="City"
-                value={value}
-                onBlur={onBlur}
-                onChangeText={onChange}
-                error={errors.city?.message}
-              />
-            )}
-          />
-        </View>
-        <View style={styles.half}>
-          <Controller
-            control={control}
-            name="state"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <AppInput
-                label="State"
-                value={value}
-                onBlur={onBlur}
-                onChangeText={onChange}
-                error={errors.state?.message}
-              />
-            )}
-          />
-        </View>
+        <Controller
+          control={control}
+          name="phone"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppInput
+              label="Phone Number"
+              placeholder="+919876543210"
+              leftIcon="call-outline"
+              keyboardType="phone-pad"
+              value={value}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              error={errors.phone?.message}
+            />
+          )}
+        />
       </View>
 
-      <Controller
-        control={control}
-        name="postalCode"
-        render={({ field: { onChange, onBlur, value } }) => (
-          <AppInput
-            label="Postal Code (PIN)"
-            placeholder="6-digit Indian PIN code"
-            keyboardType="number-pad"
-            maxLength={6}
-            value={value}
-            onBlur={onBlur}
-            onChangeText={onChange}
-            error={errors.postalCode?.message}
-          />
-        )}
-      />
+      <View
+        style={[
+          styles.sectionCard,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Location Details</Text>
+        <Controller
+          control={control}
+          name="addressLine1"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppInput
+              label="Address Line 1"
+              placeholder="House / Flat / Building No."
+              value={value}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              error={errors.addressLine1?.message}
+            />
+          )}
+        />
 
-      <Controller
-        control={control}
-        name="deliveryInstructions"
-        render={({ field: { onChange, onBlur, value } }) => (
-          <AppInput
-            label="Delivery Instructions (Optional)"
-            placeholder="Ring doorbell once / call on arrival"
-            value={value ?? ''}
-            onBlur={onBlur}
-            onChangeText={onChange}
-            error={errors.deliveryInstructions?.message}
-          />
-        )}
-      />
+        <Controller
+          control={control}
+          name="addressLine2"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppInput
+              label="Address Line 2 (Optional)"
+              placeholder="Street / Road / Apartment Wing"
+              value={value ?? ''}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              error={errors.addressLine2?.message}
+            />
+          )}
+        />
+
+        <Controller
+          control={control}
+          name="landmark"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppInput
+              label="Landmark (Optional)"
+              placeholder="Opposite park / near gate"
+              value={value ?? ''}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              error={errors.landmark?.message}
+            />
+          )}
+        />
+
+        <Controller
+          control={control}
+          name="locality"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppInput
+              label="Locality / Area"
+              placeholder="Neighborhood or sector"
+              value={value}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              error={errors.locality?.message}
+            />
+          )}
+        />
+
+        <View style={[styles.rowTwo, isCompactPhone ? styles.rowTwoCompact : null]}>
+          <View style={isCompactPhone ? styles.full : styles.half}>
+            <Controller
+              control={control}
+              name="city"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <AppInput
+                  label="City"
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                  error={errors.city?.message}
+                />
+              )}
+            />
+          </View>
+          <View style={isCompactPhone ? styles.full : styles.half}>
+            <Controller
+              control={control}
+              name="state"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <AppInput
+                  label="State"
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                  error={errors.state?.message}
+                />
+              )}
+            />
+          </View>
+        </View>
+
+        <Controller
+          control={control}
+          name="postalCode"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppInput
+              label="Postal Code (PIN)"
+              placeholder="6-digit Indian PIN code"
+              keyboardType="number-pad"
+              maxLength={6}
+              value={value}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              error={errors.postalCode?.message}
+            />
+          )}
+        />
+
+        <Controller
+          control={control}
+          name="deliveryInstructions"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppInput
+              label="Delivery Instructions (Optional)"
+              placeholder="Ring doorbell once / call on arrival"
+              value={value ?? ''}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              error={errors.deliveryInstructions?.message}
+            />
+          )}
+        />
+      </View>
 
       <Controller
         control={control}
@@ -334,32 +396,44 @@ export default function AddressFormScreen() {
           <View
             style={[
               styles.switchRow,
+              AppShadows.xs,
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}>
-            <Text style={[styles.switchLabel, { color: colors.text }]}>
-              Set as default delivery address
-            </Text>
-            <Switch value={value} onValueChange={onChange} />
+            <View style={styles.switchCopy}>
+              <Text style={[styles.switchLabel, { color: colors.text }]}>
+                Set as default delivery address
+              </Text>
+              <Text style={[styles.switchSub, { color: colors.textMuted }]}>
+                Pre-selected automatically on future orders
+              </Text>
+            </View>
+            <Switch
+              value={value}
+              onValueChange={onChange}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              thumbColor="#FFFFFF"
+            />
           </View>
         )}
-      />
-
-      <AppButton
-        title={id ? 'Update Address' : 'Save Address'}
-        onPress={handleSubmit(onSubmit)}
-        loading={isSubmitting}
       />
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  typeGroup: {
-    gap: AppSpacing.xs,
+  scrollContent: {
+    paddingTop: AppSpacing.md,
+    paddingBottom: AppSpacing.xl,
+    gap: AppSpacing.md,
   },
-  typeLabel: {
-    ...AppTypography.bodySmall,
-    fontWeight: '600',
+  sectionCard: {
+    padding: AppSpacing.lg,
+    borderRadius: AppRadius.xl,
+    borderWidth: 1,
+    gap: AppSpacing.md,
+  },
+  sectionTitle: {
+    ...AppTypography.h3,
   },
   chipsRow: {
     flexDirection: 'row',
@@ -367,11 +441,13 @@ const styles = StyleSheet.create({
   },
   chip: {
     flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 42,
+    gap: 6,
+    minHeight: 44,
     borderRadius: AppRadius.md,
-    borderWidth: 1,
+    borderWidth: 1.5,
   },
   chipText: {
     ...AppTypography.bodySmall,
@@ -381,22 +457,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: AppSpacing.md,
   },
+  rowTwoCompact: {
+    flexDirection: 'column',
+  },
   half: {
     flex: 1,
+    minWidth: 0,
+  },
+  full: {
+    width: '100%',
   },
   switchRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: AppSpacing.md,
-    borderRadius: AppRadius.md,
+    gap: AppSpacing.md,
+    padding: AppSpacing.lg,
+    borderRadius: AppRadius.xl,
     borderWidth: 1,
   },
-  switchLabel: { ...AppTypography.body },
+  switchCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  switchLabel: {
+    ...AppTypography.title,
+  },
+  switchSub: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+  },
   errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
     padding: AppSpacing.md,
     borderRadius: AppRadius.md,
     borderWidth: 1,
   },
-  errorText: { ...AppTypography.bodySmall },
+  errorText: {
+    ...AppTypography.bodySmall,
+    flex: 1,
+  },
+  stickyFooter: {
+    paddingHorizontal: AppSpacing.lg,
+    paddingVertical: AppSpacing.md,
+    borderTopWidth: 1,
+    width: '100%',
+  },
 });

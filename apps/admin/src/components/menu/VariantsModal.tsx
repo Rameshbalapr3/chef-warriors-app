@@ -123,14 +123,14 @@ export function VariantsModal({
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Manage Variants">
       <div className="modal-panel">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
+        <div className="modal-head">
+          <div style={{ minWidth: 0 }}>
             <h2 style={{ margin: 0, fontSize: 19 }}>Product Variants • {product.name}</h2>
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               Configure portions or sizes (e.g. Small, Medium, Large) with explicit prices.
             </span>
           </div>
-          <button type="button" className="btn btn-outline" aria-label="Close variants" onClick={onClose}>
+          <button type="button" className="btn btn-outline" aria-label="Close variants" onClick={onClose} style={{ flexShrink: 0 }}>
             <X size={16} />
           </button>
         </div>
@@ -150,15 +150,9 @@ export function VariantsModal({
             {variants.map((v) => (
               <div
                 key={v.id}
-                className="card"
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: 12,
-                }}>
-                <div>
+                className="card catalog-card-row"
+                style={{ padding: 12 }}>
+                <div style={{ minWidth: 0 }}>
                   <strong>{v.name}</strong>{' '}
                   {v.is_default ? <span className="badge badge-info">Default</span> : null}{' '}
                   <span className={`badge ${v.is_active ? 'badge-success' : 'badge-danger'}`}>
@@ -170,7 +164,7 @@ export function VariantsModal({
                       : `Base + ${formatPaise(v.price_delta_paise)}`}
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div className="catalog-card-actions">
                   <button
                     type="button"
                     className="btn btn-outline"
@@ -242,7 +236,7 @@ export function VariantsModal({
             />
             Default selected option
           </label>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <div className="modal-actions">
             {editingId ? (
               <button type="button" className="btn btn-outline" onClick={resetForm}>
                 Cancel Edit

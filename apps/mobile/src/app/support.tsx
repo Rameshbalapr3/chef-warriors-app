@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -5,7 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
 export default function SupportScreen() {
@@ -17,8 +18,16 @@ export default function SupportScreen() {
   const email = settings?.support_email || null;
 
   return (
-    <ScreenContainer scrollable>
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+    <ScreenContainer scrollable edges={['left', 'right', 'bottom']}>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={[styles.iconBadge, { backgroundColor: colors.primarySoft }]}>
+          <Ionicons name="headset" size={24} color={colors.primary} />
+        </View>
         <Text style={[styles.title, { color: colors.text }]}>
           {settings?.name ?? 'Restaurant'} Support
         </Text>
@@ -31,6 +40,7 @@ export default function SupportScreen() {
       {phone ? (
         <AppButton
           title={`Call Support (${phone})`}
+          leftIcon="call-outline"
           onPress={() => void Linking.openURL(`tel:${phone}`)}
         />
       ) : null}
@@ -38,6 +48,7 @@ export default function SupportScreen() {
       {whatsapp ? (
         <AppButton
           title={`WhatsApp Support (${whatsapp})`}
+          leftIcon="logo-whatsapp"
           variant="secondary"
           onPress={() =>
             void Linking.openURL(`https://wa.me/${whatsapp.replace(/[^0-9]/g, '')}`)
@@ -48,6 +59,7 @@ export default function SupportScreen() {
       {email ? (
         <AppButton
           title={`Email Support (${email})`}
+          leftIcon="mail-outline"
           variant="outline"
           onPress={() => void Linking.openURL(`mailto:${email}`)}
         />
@@ -72,10 +84,18 @@ export default function SupportScreen() {
 const styles = StyleSheet.create({
   card: {
     padding: AppSpacing.lg,
-    borderRadius: AppRadius.lg,
+    borderRadius: AppRadius.xl,
     borderWidth: 1,
     gap: AppSpacing.sm,
   },
-  title: { ...AppTypography.h3 },
-  subtitle: { ...AppTypography.bodySmall },
+  iconBadge: {
+    width: 48,
+    height: 48,
+    borderRadius: AppRadius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  title: { ...AppTypography.h2 },
+  subtitle: { ...AppTypography.bodySmall, lineHeight: 20 },
 });

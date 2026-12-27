@@ -205,21 +205,23 @@ export default function OrdersManagementPage() {
               Real-time kitchen ticket queue, status workflow, and customer order details.
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-outline"
-            onClick={() => {
-              setLoading(true);
-              void loadOrders(true);
-            }}>
-            <RefreshCw size={15} />
-            <span>Refresh Queue</span>
-          </button>
+          <div className="page-header-actions">
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => {
+                setLoading(true);
+                void loadOrders(true);
+              }}>
+              <RefreshCw size={15} />
+              <span>Refresh Queue</span>
+            </button>
+          </div>
         </div>
 
         {/* Search & Filters */}
         <div className="card filters-bar">
-          <div style={{ position: 'relative', flex: '1 1 240px' }}>
+          <div className="filter-search-wrap">
             <Search
               size={15}
               style={{
@@ -329,7 +331,7 @@ export default function OrdersManagementPage() {
                       </div>
                     </div>
 
-                    <div style={{ textAlign: 'right' }}>
+                    <div className="order-card-total">
                       <div style={{ fontSize: 18, fontWeight: 800 }}>
                         {formatPaise(order.total_paise, order.currency)}
                       </div>
@@ -381,16 +383,7 @@ export default function OrdersManagementPage() {
                     </div>
                   </div>
 
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: 8,
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      paddingTop: 10,
-                      borderTop: '1px solid var(--border)',
-                    }}>
+                  <div className="order-card-actions">
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                       {allowedNext.map((nextStatus) => {
                         const isDestructive =
@@ -480,7 +473,7 @@ export default function OrdersManagementPage() {
                 />
               </label>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <div className="modal-actions">
                 <button
                   type="button"
                   className="btn btn-outline"

@@ -10,6 +10,7 @@ import { AppButton } from '@/components/ui/AppButton';
 import { AppInput } from '@/components/ui/AppInput';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { LoadingState } from '@/components/ui/StateViews';
+import { StatusPill } from '@/components/ui/StatusPill';
 import { useAuth } from '@/features/auth/AuthContext';
 import { profileSchema, type ProfileFormValues } from '@/schemas/auth';
 import {
@@ -20,7 +21,7 @@ import {
 import { mapAuthErrorMessage, updateProfile } from '@/services/authService';
 import { setOrderNotificationsPreference } from '@/services/notificationsService';
 import { useUiStore } from '@/store/uiStore';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
 export default function ProfileScreen() {
@@ -82,6 +83,13 @@ export default function ProfileScreen() {
     );
   }
 
+  const initials = (profile?.full_name || user?.email || 'CW')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('');
+
   const onSaveProfile = async (values: ProfileFormValues) => {
     if (!user) return;
     setStatusMessage(null);
@@ -130,92 +138,126 @@ export default function ProfileScreen() {
   };
 
   return (
-    <ScreenContainer scrollable keyboardAvoiding>
+    <ScreenContainer scrollable keyboardAvoiding contentStyle={styles.scrollContent}>
       <Text style={[styles.title, { color: colors.text }]}>Account & Settings</Text>
 
       {user ? (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}>
-          <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>Profile Details</Text>
-            <View style={[styles.roleBadge, { backgroundColor: colors.primarySoft }]}>
-              <Text style={[styles.roleText, { color: colors.primary }]}>
-                Role: {profile?.role ?? 'customer'}
+        <>
+          {/* Identity Banner Card */}
+          <View
+            style={[
+              styles.identityCard,
+              AppShadows.sm,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            <View style={[styles.avatarCircle, { backgroundColor: colors.primarySoft }]}>
+              <Text style={[styles.avatarText, { color: colors.primary }]}>{initials || 'CW'}</Text>
+            </View>
+            <View style={styles.identityCopy}>
+              <Text style={[styles.identityName, { color: colors.text }]} numberOfLines={1}>
+                {profile?.full_name || 'Chef Warriors Member'}
               </Text>
+              <Text style={[styles.emailText, { color: colors.textSecondary }]} numberOfLines={1}>
+                {user.email}
+              </Text>
+              <View style={styles.rolePillWrap}>
+                <StatusPill label={`Role: ${profile?.role ?? 'customer'}`} tone="info" />
+              </View>
             </View>
           </View>
-          <Text style={[styles.emailText, { color: colors.textSecondary }]}>{user.email}</Text>
 
-          {profileError ? (
-            <View
-              style={[
-                styles.feedbackBox,
-                { backgroundColor: colors.warningSoft, borderColor: colors.warning },
-              ]}>
-              <Text style={[styles.feedback, { color: colors.text }]}>{profileError}</Text>
-              <Pressable onPress={() => void refreshProfile()}>
-                <Text style={[styles.retryText, { color: colors.primary }]}>Retry</Text>
-              </Pressable>
-            </View>
-          ) : null}
+          {/* Profile Details Form */}
+          <View
+            style={[
+              styles.card,
+              AppShadows.xs,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>Profile Details</Text>
 
-          {statusMessage ? (
-            <Text style={[styles.feedback, { color: colors.success }]}>{statusMessage}</Text>
-          ) : null}
-          {errorMessage ? (
-            <Text style={[styles.feedback, { color: colors.danger }]}>{errorMessage}</Text>
-          ) : null}
+            {profileError ? (
+              <View
+                style={[
+                  styles.feedbackBox,
+                  { backgroundColor: colors.warningSoft, borderColor: colors.warning },
+                ]}>
+                <Text style={[styles.feedback, { color: colors.text }]}>{profileError}</Text>
+                <Pressable onPress={() => void refreshProfile()} accessibilityRole="button">
+                  <Text style={[styles.retryText, { color: colors.primary }]}>Retry</Text>
+                </Pressable>
+              </View>
+            ) : null}
 
-          <Controller
-            control={control}
-            name="fullName"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <AppInput
-                label="Full Name"
-                value={value}
-                onBlur={onBlur}
-                onChangeText={onChange}
-                error={errors.fullName?.message}
-              />
-            )}
-          />
+            {statusMessage ? (
+              <View style={[styles.inlineAlert, { backgroundColor: colors.successSoft }]}>
+                <Ionicons name="checkmark-circle" size={16} color={colors.success} />
+                <Text style={[styles.feedback, { color: colors.success }]}>{statusMessage}</Text>
+              </View>
+            ) : null}
+            {errorMessage ? (
+              <View style={[styles.inlineAlert, { backgroundColor: colors.dangerSoft }]}>
+                <Ionicons name="alert-circle" size={16} color={colors.danger} />
+                <Text style={[styles.feedback, { color: colors.danger }]}>{errorMessage}</Text>
+              </View>
+            ) : null}
 
-          <Controller
-            control={control}
-            name="phone"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <AppInput
-                label="Mobile Number"
-                keyboardType="phone-pad"
-                value={value}
-                onBlur={onBlur}
-                onChangeText={onChange}
-                error={errors.phone?.message}
-              />
-            )}
-          />
+            <Controller
+              control={control}
+              name="fullName"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <AppInput
+                  label="Full Name"
+                  leftIcon="person-outline"
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                  error={errors.fullName?.message}
+                />
+              )}
+            />
 
-          <AppButton
-            title="Save Profile"
-            onPress={handleSubmit(onSaveProfile)}
-            loading={isSubmitting}
-          />
-        </View>
+            <Controller
+              control={control}
+              name="phone"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <AppInput
+                  label="Mobile Number"
+                  leftIcon="call-outline"
+                  keyboardType="phone-pad"
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                  error={errors.phone?.message}
+                />
+              )}
+            />
+
+            <AppButton
+              title="Save Profile"
+              onPress={handleSubmit(onSaveProfile)}
+              loading={isSubmitting}
+            />
+          </View>
+        </>
       ) : (
         <View
           style={[
-            styles.card,
+            styles.guestCard,
+            AppShadows.sm,
             { backgroundColor: colors.surface, borderColor: colors.border },
           ]}>
-          <Text style={[styles.cardTitle, { color: colors.text }]}>Guest Browsing</Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Sign in to save addresses, receive order updates, and checkout quickly.
-          </Text>
+          <View style={[styles.guestIconWrap, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="person-outline" size={26} color={colors.primary} />
+          </View>
+          <View style={styles.guestCopy}>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>Guest Browsing</Text>
+            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+              Sign in to save addresses, receive order updates, and checkout quickly.
+            </Text>
+          </View>
           <AppButton
             title="Sign In / Create Account"
+            rightIcon="arrow-forward"
             onPress={() =>
               router.push({ pathname: '/(auth)/sign-in', params: { redirect: '/(tabs)/profile' } })
             }
@@ -227,16 +269,13 @@ export default function ProfileScreen() {
       <View
         style={[
           styles.card,
+          AppShadows.xs,
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
         <View style={styles.cardHeader}>
           <Text style={[styles.cardTitle, { color: colors.text }]}>Notification Preferences</Text>
           {lastNotificationPermission === 'denied' ? (
-            <View style={[styles.statusChip, { backgroundColor: colors.warningSoft }]}>
-              <Text style={[styles.statusChipText, { color: colors.warning }]}>
-                Permission Declined
-              </Text>
-            </View>
+            <StatusPill label="Permission Declined" tone="warning" />
           ) : null}
         </View>
 
@@ -255,7 +294,7 @@ export default function ProfileScreen() {
             disabled={updatingPushPref}
             accessibilityRole="switch"
             accessibilityLabel="Order Status Notifications"
-            trackColor={{ false: colors.border, true: colors.primary }}
+            trackColor={{ false: colors.borderStrong, true: colors.primary }}
             thumbColor="#FFFFFF"
           />
         </View>
@@ -275,15 +314,14 @@ export default function ProfileScreen() {
               Password recovery, email verification, and account security notices remain active.
             </Text>
           </View>
-          <View style={[styles.statusChip, { backgroundColor: colors.successSoft }]}>
-            <Text style={[styles.statusChipText, { color: colors.success }]}>Always Enabled</Text>
-          </View>
+          <StatusPill label="Always Enabled" tone="success" />
         </View>
       </View>
 
       <View
         style={[
           styles.menuGroup,
+          AppShadows.xs,
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
         <MenuRow
@@ -331,6 +369,7 @@ export default function ProfileScreen() {
         <MenuRow
           icon="shield-checkmark-outline"
           title="Terms & Refund Policy"
+          isLast
           onPress={() => router.push({ pathname: '/legal/[doc]', params: { doc: 'terms' } })}
         />
       </View>
@@ -339,6 +378,7 @@ export default function ProfileScreen() {
         <AppButton
           title="Sign Out"
           variant="outline"
+          leftIcon="log-out-outline"
           loading={signingOut}
           onPress={handleSignOut}
         />
@@ -351,23 +391,34 @@ function MenuRow({
   icon,
   title,
   subtitle,
+  isLast = false,
   onPress,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   title: string;
   subtitle?: string;
+  isLast?: boolean;
   onPress: () => void;
 }) {
   const { colors } = useAppTheme();
   return (
     <Pressable
       onPress={onPress}
-      style={[styles.menuRow, { borderBottomColor: colors.border }]}>
-      <Ionicons name={icon} size={20} color={colors.primary} />
+      accessibilityRole="button"
+      style={({ pressed }) => [
+        styles.menuRow,
+        !isLast ? { borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth } : null,
+        { backgroundColor: pressed ? colors.surfaceTint : 'transparent' },
+      ]}>
+      <View style={[styles.menuIconWrap, { backgroundColor: colors.primarySoft }]}>
+        <Ionicons name={icon} size={18} color={colors.primary} />
+      </View>
       <View style={styles.menuRowCopy}>
         <Text style={[styles.menuRowTitle, { color: colors.text }]}>{title}</Text>
         {subtitle ? (
-          <Text style={[styles.menuRowSub, { color: colors.textSecondary }]}>{subtitle}</Text>
+          <Text style={[styles.menuRowSub, { color: colors.textSecondary }]} numberOfLines={2}>
+            {subtitle}
+          </Text>
         ) : null}
       </View>
       <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
@@ -376,10 +427,64 @@ function MenuRow({
 }
 
 const styles = StyleSheet.create({
-  title: { ...AppTypography.h2 },
+  scrollContent: {
+    paddingBottom: AppSpacing.xxl,
+    gap: AppSpacing.md,
+  },
+  title: { ...AppTypography.h1 },
+  identityCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.md,
+    padding: AppSpacing.lg,
+    borderRadius: AppRadius.xl,
+    borderWidth: 1,
+  },
+  avatarCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    ...AppTypography.h2,
+    fontWeight: '800',
+  },
+  identityCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  identityName: {
+    ...AppTypography.h3,
+  },
+  emailText: {
+    ...AppTypography.bodySmall,
+  },
+  rolePillWrap: {
+    alignSelf: 'flex-start',
+    marginTop: 4,
+  },
+  guestCard: {
+    padding: AppSpacing.lg,
+    borderRadius: AppRadius.xl,
+    borderWidth: 1,
+    gap: AppSpacing.md,
+  },
+  guestIconWrap: {
+    width: 50,
+    height: 50,
+    borderRadius: AppRadius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guestCopy: {
+    gap: 4,
+  },
   card: {
     padding: AppSpacing.lg,
-    borderRadius: AppRadius.lg,
+    borderRadius: AppRadius.xl,
     borderWidth: 1,
     gap: AppSpacing.md,
   },
@@ -388,32 +493,30 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: AppSpacing.sm,
+    flexWrap: 'wrap',
   },
   cardTitle: { ...AppTypography.h3 },
-  roleBadge: {
-    paddingHorizontal: AppSpacing.sm,
-    paddingVertical: 3,
-    borderRadius: AppRadius.pill,
-  },
-  roleText: {
-    ...AppTypography.caption,
-    fontWeight: '700',
-    textTransform: 'capitalize',
-  },
-  emailText: { ...AppTypography.bodySmall },
   subtitle: { ...AppTypography.bodySmall },
   feedbackBox: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: AppSpacing.sm,
-    borderRadius: AppRadius.sm,
+    padding: AppSpacing.sm + 2,
+    borderRadius: AppRadius.md,
     borderWidth: 1,
+    gap: AppSpacing.sm,
+  },
+  inlineAlert: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+    padding: AppSpacing.sm + 2,
+    borderRadius: AppRadius.md,
   },
   feedback: { ...AppTypography.bodySmall, fontWeight: '600', flexShrink: 1 },
   retryText: { ...AppTypography.caption, fontWeight: '700' },
   menuGroup: {
-    borderRadius: AppRadius.lg,
+    borderRadius: AppRadius.xl,
     borderWidth: 1,
     overflow: 'hidden',
   },
@@ -421,19 +524,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: AppSpacing.md,
-    padding: AppSpacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    padding: AppSpacing.md + 2,
+  },
+  menuIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: AppRadius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   menuRowCopy: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   menuRowTitle: {
-    ...AppTypography.body,
-    fontWeight: '600',
+    ...AppTypography.title,
   },
   menuRowSub: {
     ...AppTypography.caption,
+    fontWeight: '400',
   },
   prefRow: {
     flexDirection: 'row',
@@ -443,14 +553,16 @@ const styles = StyleSheet.create({
   },
   securityRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: AppSpacing.md,
+    gap: AppSpacing.sm,
     paddingTop: AppSpacing.md,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   prefCopy: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   prefTitle: {
@@ -459,18 +571,10 @@ const styles = StyleSheet.create({
   },
   prefSub: {
     ...AppTypography.caption,
+    fontWeight: '400',
   },
   prefFeedback: {
     ...AppTypography.caption,
     fontWeight: '600',
-  },
-  statusChip: {
-    paddingHorizontal: AppSpacing.sm,
-    paddingVertical: 4,
-    borderRadius: AppRadius.pill,
-  },
-  statusChipText: {
-    ...AppTypography.caption,
-    fontWeight: '700',
   },
 });

@@ -8,6 +8,7 @@ import { AppButton } from '@/components/ui/AppButton';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
+import { StatusPill } from '@/components/ui/StatusPill';
 import { useAuth } from '@/features/auth/AuthContext';
 import { RequireAuth } from '@/features/auth/RequireAuth';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
@@ -26,7 +27,7 @@ import {
   useCartStore,
 } from '@/store/cartStore';
 import { useUiStore } from '@/store/uiStore';
-import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
+import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import type { PaymentMethod } from '@/types/database';
 
@@ -224,7 +225,6 @@ export default function CheckoutScreen() {
         params: { id: result.order.id, confirmed: '1' },
       });
     } catch (err) {
-      // Preserve cart contents when order creation fails so user can retry or adjust items
       setSubmitError(
         err instanceof Error ? err.message : 'Unable to place order. Your cart was preserved.',
       );
@@ -234,13 +234,42 @@ export default function CheckoutScreen() {
     }
   };
 
+  const stickyFooter = (
+    <View
+      style={[
+        styles.stickyFooter,
+        AppShadows.floating,
+        { backgroundColor: colors.surface, borderTopColor: colors.border },
+      ]}>
+      <AppButton
+        title={
+          totals
+            ? `Place COD Order • ${formatPaise(totals.total_paise, currency)}`
+            : 'Place COD Order'
+        }
+        loading={isPlacingOrder}
+        disabled={!canPlaceOrder}
+        onPress={handlePlaceOrder}
+      />
+      <Text style={[styles.milestoneNote, { color: colors.textMuted }]}>
+        Final prices, availability, and coupon rules are verified securely on the server.
+      </Text>
+    </View>
+  );
+
   return (
-    <ScreenContainer scrollable keyboardAvoiding>
+    <ScreenContainer
+      scrollable
+      keyboardAvoiding
+      edges={['left', 'right', 'bottom']}
+      contentStyle={styles.scrollContent}
+      stickyFooter={stickyFooter}>
       {/* 1. Restaurant Availability & Delivery Eligibility */}
       {eligibility ? (
         <View
           style={[
             styles.card,
+            AppShadows.xs,
             {
               backgroundColor: colors.surface,
               borderColor:
@@ -249,16 +278,23 @@ export default function CheckoutScreen() {
                   : colors.danger,
             },
           ]}>
-          <View style={styles.statusHeader}>
-            <Ionicons
-              name={eligibility.restaurantOpen ? 'checkmark-circle' : 'alert-circle'}
-              size={18}
-              color={eligibility.restaurantOpen ? colors.success : colors.danger}
+          <View style={styles.cardHeader}>
+            <View style={styles.statusHeader}>
+              <Ionicons
+                name={eligibility.restaurantOpen ? 'checkmark-circle' : 'alert-circle'}
+                size={19}
+                color={eligibility.restaurantOpen ? colors.success : colors.danger}
+              />
+              <Text style={[styles.cardTitle, { color: colors.text }]}>
+                {settingsQuery.data?.name ?? 'Kitchen'}
+              </Text>
+            </View>
+            <StatusPill
+              label={eligibility.restaurantStatusLabel}
+              tone={eligibility.restaurantOpen ? 'success' : 'danger'}
             />
-            <Text style={[styles.cardTitle, { color: colors.text }]}>
-              {settingsQuery.data?.name ?? 'Kitchen'} • {eligibility.restaurantStatusLabel}
-            </Text>
           </View>
+
           <Text
             style={[
               styles.eligibilityText,
@@ -268,14 +304,20 @@ export default function CheckoutScreen() {
             ]}>
             {eligibility.deliveryEligibilityMessage}
           </Text>
+
           {settingsQuery.data && settingsQuery.data.delivery_enabled !== false ? (
-            <Text style={[styles.orderItemMeta, { color: colors.textMuted }]}>
-              Est. {settingsQuery.data.estimated_prep_minutes ?? 20}m prep •{' '}
-              {settingsQuery.data.estimated_delivery_minutes ?? 35}m delivery
-            </Text>
+            <View style={[styles.etaPill, { backgroundColor: colors.surfaceTint }]}>
+              <Ionicons name="time-outline" size={14} color={colors.primary} />
+              <Text style={[styles.etaText, { color: colors.textSecondary }]}>
+                Est. {settingsQuery.data.estimated_prep_minutes ?? 20}m prep •{' '}
+                {settingsQuery.data.estimated_delivery_minutes ?? 35}m delivery
+              </Text>
+            </View>
           ) : null}
+
           {eligibility.minimumOrderMessage ? (
             <View style={[styles.warnBox, { backgroundColor: colors.warningSoft }]}>
+              <Ionicons name="alert-circle" size={16} color={colors.warning} />
               <Text style={[styles.warnText, { color: colors.warning }]}>
                 {eligibility.minimumOrderMessage}
               </Text>
@@ -283,6 +325,7 @@ export default function CheckoutScreen() {
           ) : null}
           {unavailableProducts.length > 0 ? (
             <View style={[styles.warnBox, { backgroundColor: colors.dangerSoft }]}>
+              <Ionicons name="close-circle" size={16} color={colors.danger} />
               <Text style={[styles.warnText, { color: colors.danger }]}>
                 Unavailable item(s): {unavailableProducts.join(', ')}. Return to Cart to update.
               </Text>
@@ -292,13 +335,24 @@ export default function CheckoutScreen() {
       ) : null}
 
       {/* 2. Delivery Address */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
         <View style={styles.cardHeader}>
-          <Text style={[styles.cardTitle, { color: colors.text }]}>Delivery Address</Text>
+          <View style={styles.titleWithIcon}>
+            <View style={[styles.sectionIcon, { backgroundColor: colors.primarySoft }]}>
+              <Ionicons name="location" size={16} color={colors.primary} />
+            </View>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>Delivery Address</Text>
+          </View>
           <Pressable
             onPress={() => router.push({ pathname: '/address', params: { selectMode: '1' } })}
             accessibilityRole="button"
-            accessibilityLabel={activeAddress ? 'Change delivery address' : 'Select delivery address'}>
+            accessibilityLabel={activeAddress ? 'Change delivery address' : 'Select delivery address'}
+            style={[styles.actionPill, { backgroundColor: colors.primarySoft }]}>
             <Text style={[styles.actionLink, { color: colors.primary }]}>
               {activeAddress ? 'Change' : 'Select Address'}
             </Text>
@@ -306,7 +360,7 @@ export default function CheckoutScreen() {
         </View>
 
         {activeAddress ? (
-          <View style={styles.addressBody}>
+          <View style={[styles.addressBody, { backgroundColor: colors.surfaceTint }]}>
             <Text style={[styles.addressLabel, { color: colors.text }]}>
               {activeAddress.label} • {activeAddress.recipient_name}
             </Text>
@@ -321,26 +375,38 @@ export default function CheckoutScreen() {
           <AppButton
             title="Add Delivery Address"
             variant="secondary"
+            leftIcon="add-circle-outline"
             onPress={() => router.push('/address/form')}
           />
         )}
       </View>
 
       {/* 3. Cart Items Review */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
         <View style={styles.cardHeader}>
-          <Text style={[styles.cardTitle, { color: colors.text }]}>
-            Order Items ({itemCount})
-          </Text>
+          <View style={styles.titleWithIcon}>
+            <View style={[styles.sectionIcon, { backgroundColor: colors.primarySoft }]}>
+              <Ionicons name="fast-food" size={16} color={colors.primary} />
+            </View>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>
+              Order Items ({itemCount})
+            </Text>
+          </View>
           <Pressable
             onPress={() => router.push('/cart')}
             accessibilityRole="button"
-            accessibilityLabel="Edit Cart">
+            accessibilityLabel="Edit Cart"
+            style={[styles.actionPill, { backgroundColor: colors.surfaceMuted }]}>
             <Text style={[styles.actionLink, { color: colors.primary }]}>Edit Cart</Text>
           </Pressable>
         </View>
 
-        {items.map((item) => {
+        {items.map((item, idx) => {
           const lineTotal = calculateCartItemLineTotalPaise(
             item.unitPricePaise,
             item.addonsUnitTotalPaise,
@@ -349,10 +415,13 @@ export default function CheckoutScreen() {
           return (
             <View
               key={item.key}
-              style={[styles.orderItemRow, { borderTopColor: colors.border }]}>
+              style={[
+                styles.orderItemRow,
+                idx > 0 ? { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth } : null,
+              ]}>
               <View style={styles.orderItemInfo}>
                 <View style={styles.orderItemTitleRow}>
-                  <DietaryBadge label={item.dietaryLabel} />
+                  <DietaryBadge label={item.dietaryLabel} size="sm" />
                   <Text style={[styles.orderItemName, { color: colors.text }]}>
                     {item.quantity} × {item.productName}
                   </Text>
@@ -382,8 +451,18 @@ export default function CheckoutScreen() {
       </View>
 
       {/* 4. Promo Code */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.cardTitle, { color: colors.text }]}>Promo Code</Text>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.titleWithIcon}>
+          <View style={[styles.sectionIcon, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="pricetag" size={16} color={colors.primary} />
+          </View>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>Promo Code</Text>
+        </View>
         <View style={styles.couponRow}>
           <TextInput
             value={couponInput}
@@ -396,21 +475,27 @@ export default function CheckoutScreen() {
             autoCapitalize="characters"
             style={[
               styles.couponInput,
-              { backgroundColor: colors.background, color: colors.text, borderColor: colors.border },
+              {
+                backgroundColor: colors.surfaceElevated,
+                color: colors.text,
+                borderColor: colors.borderStrong,
+              },
             ]}
           />
           <AppButton
             title={appliedCouponCode ? 'Update' : 'Apply'}
             fullWidth={false}
+            size="sm"
             variant="secondary"
             onPress={handleApplyCoupon}
+            style={styles.applyBtn}
           />
         </View>
         {couponInputError ? (
           <Text style={[styles.errorText, { color: colors.danger }]}>{couponInputError}</Text>
         ) : null}
         {appliedCouponCode ? (
-          <View style={styles.couponAppliedRow}>
+          <View style={[styles.couponAppliedRow, { backgroundColor: colors.successSoft }]}>
             <Text style={[styles.appliedTag, { color: colors.success }]}>
               {reviewQuery.data?.coupon?.message ?? `Checking ${appliedCouponCode}...`}
             </Text>
@@ -430,13 +515,24 @@ export default function CheckoutScreen() {
             styles.errorBox,
             { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
           ]}>
+          <Ionicons name="alert-circle" size={18} color={colors.danger} />
           <Text style={[styles.errorText, { color: colors.danger }]}>{reviewErrorMessage}</Text>
         </View>
       ) : null}
 
       {/* 5. Delivery / Kitchen Notes */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.cardTitle, { color: colors.text }]}>Order Instructions</Text>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.titleWithIcon}>
+          <View style={[styles.sectionIcon, { backgroundColor: colors.surfaceMuted }]}>
+            <Ionicons name="document-text-outline" size={16} color={colors.textSecondary} />
+          </View>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>Order Instructions</Text>
+        </View>
         <TextInput
           value={orderNotes}
           onChangeText={setOrderNotes}
@@ -445,14 +541,28 @@ export default function CheckoutScreen() {
           maxLength={240}
           style={[
             styles.notesInput,
-            { backgroundColor: colors.background, color: colors.text, borderColor: colors.border },
+            {
+              backgroundColor: colors.surfaceElevated,
+              color: colors.text,
+              borderColor: colors.borderStrong,
+            },
           ]}
         />
       </View>
 
-      {/* 6. Payment Method (COD active; Razorpay deferred to next milestone) */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.cardTitle, { color: colors.text }]}>Payment Method</Text>
+      {/* 6. Payment Method */}
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.titleWithIcon}>
+          <View style={[styles.sectionIcon, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="wallet" size={16} color={colors.primary} />
+          </View>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>Payment Method</Text>
+        </View>
 
         <Pressable
           onPress={() => setPaymentMethod('cod')}
@@ -463,7 +573,7 @@ export default function CheckoutScreen() {
             styles.payOption,
             {
               borderColor: paymentMethod === 'cod' ? colors.primary : colors.border,
-              backgroundColor: paymentMethod === 'cod' ? colors.primarySoft : colors.surface,
+              backgroundColor: paymentMethod === 'cod' ? colors.primarySoft : colors.surfaceElevated,
               opacity: paymentOptions?.cod_enabled === false ? 0.5 : 1,
             },
           ]}>
@@ -492,7 +602,7 @@ export default function CheckoutScreen() {
             {
               borderColor: colors.border,
               backgroundColor: colors.surfaceMuted,
-              opacity: 0.65,
+              opacity: 0.68,
             },
           ]}>
           <Ionicons name="radio-button-off" size={20} color={colors.textMuted} />
@@ -508,8 +618,18 @@ export default function CheckoutScreen() {
       </View>
 
       {/* 7. Complete Price Breakdown */}
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.cardTitle, { color: colors.text }]}>Price Breakdown</Text>
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.titleWithIcon}>
+          <View style={[styles.sectionIcon, { backgroundColor: colors.primarySoft }]}>
+            <Ionicons name="receipt" size={16} color={colors.primary} />
+          </View>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>Price Breakdown</Text>
+        </View>
         {reviewQuery.isLoading ? (
           <Text style={[styles.addressLine, { color: colors.textSecondary }]}>
             Calculating charges from store rules...
@@ -533,6 +653,7 @@ export default function CheckoutScreen() {
                   ? 'FREE'
                   : formatPaise(totals.delivery_fee_paise, currency)
               }
+              highlight={totals.delivery_fee_paise === 0}
             />
             <BillRow
               label="Packaging Fee"
@@ -558,7 +679,7 @@ export default function CheckoutScreen() {
         )}
       </View>
 
-      {/* 8. Final Review Confirmation & Place Order */}
+      {/* 8. Final Review Confirmation */}
       <Pressable
         onPress={() => {
           setConfirmedReview((prev) => !prev);
@@ -569,7 +690,11 @@ export default function CheckoutScreen() {
         accessibilityLabel="Confirm order review"
         style={[
           styles.confirmRow,
-          { backgroundColor: colors.surface, borderColor: colors.border },
+          AppShadows.xs,
+          {
+            backgroundColor: confirmedReview ? colors.primarySoft : colors.surface,
+            borderColor: confirmedReview ? colors.primary : colors.borderStrong,
+          },
         ]}>
         <Ionicons
           name={confirmedReview ? 'checkbox' : 'square-outline'}
@@ -588,25 +713,10 @@ export default function CheckoutScreen() {
             styles.errorBox,
             { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
           ]}>
+          <Ionicons name="alert-circle" size={18} color={colors.danger} />
           <Text style={[styles.errorText, { color: colors.danger }]}>{submitError}</Text>
         </View>
       ) : null}
-
-      <View style={styles.placeOrderSection}>
-        <AppButton
-          title={
-            totals
-              ? `Place COD Order • ${formatPaise(totals.total_paise, currency)}`
-              : 'Place COD Order'
-          }
-          loading={isPlacingOrder}
-          disabled={!canPlaceOrder}
-          onPress={handlePlaceOrder}
-        />
-        <Text style={[styles.milestoneNote, { color: colors.textMuted }]}>
-          Final prices, availability, and coupon rules are verified securely on the server.
-        </Text>
-      </View>
     </ScreenContainer>
   );
 }
@@ -644,45 +754,101 @@ function BillRow({
 }
 
 const styles = StyleSheet.create({
+  scrollContent: {
+    paddingTop: AppSpacing.md,
+    paddingBottom: AppSpacing.xl,
+    gap: AppSpacing.md,
+  },
   card: {
     padding: AppSpacing.lg,
-    borderRadius: AppRadius.lg,
+    borderRadius: AppRadius.xl,
     borderWidth: 1,
-    gap: AppSpacing.sm,
+    gap: AppSpacing.sm + 2,
   },
   statusHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: AppSpacing.xs,
+    gap: AppSpacing.xs + 2,
+    flex: 1,
+  },
+  titleWithIcon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+  },
+  sectionIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: AppRadius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   eligibilityText: {
     ...AppTypography.bodySmall,
   },
+  etaPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 6,
+    borderRadius: AppRadius.md,
+    alignSelf: 'flex-start',
+  },
+  etaText: {
+    ...AppTypography.caption,
+  },
   warnBox: {
-    padding: AppSpacing.sm,
-    borderRadius: AppRadius.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.xs + 2,
+    padding: AppSpacing.sm + 2,
+    borderRadius: AppRadius.md,
   },
   warnText: {
     ...AppTypography.caption,
     fontWeight: '600',
+    flex: 1,
   },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: AppSpacing.sm,
   },
-  cardTitle: { ...AppTypography.title },
-  actionLink: { ...AppTypography.bodySmall, fontWeight: '700' },
-  addressBody: { gap: 2 },
-  addressLabel: { ...AppTypography.body, fontWeight: '600' },
-  addressLine: { ...AppTypography.bodySmall },
-  addressPhone: { ...AppTypography.caption },
+  cardTitle: {
+    ...AppTypography.title,
+  },
+  actionPill: {
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 5,
+    borderRadius: AppRadius.pill,
+  },
+  actionLink: {
+    ...AppTypography.caption,
+    fontWeight: '700',
+  },
+  addressBody: {
+    gap: 3,
+    padding: AppSpacing.md,
+    borderRadius: AppRadius.md,
+  },
+  addressLabel: {
+    ...AppTypography.body,
+    fontWeight: '700',
+  },
+  addressLine: {
+    ...AppTypography.bodySmall,
+  },
+  addressPhone: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+  },
   orderItemRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: AppSpacing.md,
     paddingTop: AppSpacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
   orderItemInfo: {
     flex: 1,
@@ -691,7 +857,7 @@ const styles = StyleSheet.create({
   orderItemTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: AppSpacing.xs,
+    gap: AppSpacing.xs + 2,
   },
   orderItemName: {
     ...AppTypography.bodySmall,
@@ -700,6 +866,7 @@ const styles = StyleSheet.create({
   },
   orderItemMeta: {
     ...AppTypography.caption,
+    fontWeight: '500',
   },
   orderItemPrice: {
     ...AppTypography.bodySmall,
@@ -712,24 +879,36 @@ const styles = StyleSheet.create({
   },
   couponInput: {
     flex: 1,
+    minWidth: 0,
     minHeight: 46,
     borderWidth: 1,
     borderRadius: AppRadius.md,
     paddingHorizontal: AppSpacing.md,
     ...AppTypography.body,
   },
+  applyBtn: {
+    minHeight: 46,
+    paddingHorizontal: AppSpacing.lg,
+  },
   couponAppliedRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: AppSpacing.sm,
+    borderRadius: AppRadius.md,
   },
   appliedTag: {
     ...AppTypography.caption,
     fontWeight: '700',
+    flex: 1,
   },
-  removeCoupon: { ...AppTypography.caption, fontWeight: '700' },
+  removeCoupon: {
+    ...AppTypography.caption,
+    fontWeight: '700',
+  },
   notesInput: {
-    minHeight: 46,
+    minHeight: 48,
     borderWidth: 1,
     borderRadius: AppRadius.md,
     paddingHorizontal: AppSpacing.md,
@@ -741,39 +920,82 @@ const styles = StyleSheet.create({
     gap: AppSpacing.md,
     padding: AppSpacing.md,
     borderRadius: AppRadius.md,
-    borderWidth: 1,
+    borderWidth: 1.5,
   },
-  payCopy: { flex: 1, gap: 2 },
-  payTitle: { ...AppTypography.body, fontWeight: '600' },
-  paySub: { ...AppTypography.caption },
-  billRows: { gap: AppSpacing.xs },
-  billRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  billLabel: { ...AppTypography.bodySmall },
-  billValue: { ...AppTypography.bodySmall, fontWeight: '600' },
-  billTotalLabel: { ...AppTypography.title },
-  billTotalValue: { ...AppTypography.h3 },
-  divider: { height: 1, marginVertical: AppSpacing.xs },
+  payCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  payTitle: {
+    ...AppTypography.body,
+    fontWeight: '700',
+  },
+  paySub: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+  },
+  billRows: {
+    gap: AppSpacing.xs + 2,
+  },
+  billRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  billLabel: {
+    ...AppTypography.bodySmall,
+  },
+  billValue: {
+    ...AppTypography.bodySmall,
+    fontWeight: '600',
+  },
+  billTotalLabel: {
+    ...AppTypography.title,
+  },
+  billTotalValue: {
+    ...AppTypography.h2,
+    fontWeight: '800',
+  },
+  divider: {
+    height: 1,
+    marginVertical: AppSpacing.xs,
+  },
   confirmRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: AppSpacing.md,
     padding: AppSpacing.md,
-    borderRadius: AppRadius.md,
-    borderWidth: 1,
+    borderRadius: AppRadius.lg,
+    borderWidth: 1.5,
   },
-  confirmText: { ...AppTypography.bodySmall, flex: 1 },
+  confirmText: {
+    ...AppTypography.bodySmall,
+    fontWeight: '500',
+    flex: 1,
+  },
   errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
     padding: AppSpacing.md,
     borderRadius: AppRadius.md,
     borderWidth: 1,
   },
-  errorText: { ...AppTypography.bodySmall },
-  placeOrderSection: {
+  errorText: {
+    ...AppTypography.bodySmall,
+    flex: 1,
+  },
+  stickyFooter: {
+    paddingHorizontal: AppSpacing.lg,
+    paddingTop: AppSpacing.md,
+    paddingBottom: AppSpacing.sm,
+    borderTopWidth: 1,
     gap: AppSpacing.xs,
-    paddingBottom: AppSpacing.xl,
+    width: '100%',
   },
   milestoneNote: {
     ...AppTypography.caption,
+    fontWeight: '500',
     textAlign: 'center',
   },
 });

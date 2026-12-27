@@ -129,7 +129,7 @@ export default function AdminDashboardPage() {
               Real-time overview of kitchen queue, deliveries, and Cash on Delivery orders.
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div className="page-header-actions">
             <button
               type="button"
               className="btn btn-outline"

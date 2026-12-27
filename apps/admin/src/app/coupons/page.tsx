@@ -150,7 +150,7 @@ export default function CouponsManagementPage() {
               Create and manage promotional discount codes enforced securely at checkout.
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div className="page-header-actions">
             <button type="button" className="btn btn-outline" onClick={() => void loadCoupons()}>
               <RefreshCw size={15} />
               <span>Refresh</span>
@@ -179,14 +179,7 @@ export default function CouponsManagementPage() {
             {coupons.map((coupon) => (
               <article
                 key={coupon.id}
-                className="card"
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: 12,
-                }}>
+                className="card catalog-card-row">
                 <div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <strong style={{ fontSize: 16 }}>{coupon.code}</strong>
@@ -211,7 +204,7 @@ export default function CouponsManagementPage() {
                     {coupon.max_total_uses ? ` / ${coupon.max_total_uses}` : ''}
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div className="catalog-card-actions">
                   <button type="button" className="btn btn-outline" onClick={() => openModal(coupon)}>
                     Edit
                   </button>
@@ -340,7 +333,7 @@ export default function CouponsManagementPage() {
                 </label>
               </div>
 
-              <div style={{ display: 'flex', gap: 16, fontSize: 13, fontWeight: 600 }}>
+              <div className="checkbox-row">
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <input
                     type="checkbox"
@@ -359,7 +352,7 @@ export default function CouponsManagementPage() {
                 </label>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <div className="modal-actions">
                 <button type="button" className="btn btn-outline" onClick={() => setModalOpen(false)}>
                   Cancel
                 </button>
