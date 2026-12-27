@@ -1,15 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
-import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { Tabs } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { selectCartCount, useCartStore } from '@/store/cartStore';
 import { AppRadius, AppShadows, AppSpacing } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { useResponsive } from '@/theme/useResponsive';
 
+type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 type TabRouteName = 'index' | 'search' | 'orders' | 'profile';
 
 const TAB_CONFIG: Record<
@@ -26,9 +25,8 @@ const TAB_CONFIG: Record<
   profile: { label: 'Profile', activeIcon: 'person', inactiveIcon: 'person-outline' },
 };
 
-function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+function CustomTabBar({ state, descriptors, emitter, navigateToTab, insets }: TabBarProps) {
   const { colors } = useAppTheme();
-  const insets = useSafeAreaInsets();
   const { isCompactPhone, isTablet, isLandscape, contentMaxWidth } = useResponsive();
   const cartCount = useCartStore((s) => selectCartCount(s.items));
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -73,18 +71,18 @@ function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
           const tint = isFocused ? colors.primary : colors.textMuted;
 
           const onPress = () => {
-            const event = navigation.emit({
+            const event = emitter.emit({
               type: 'tabPress',
               target: route.key,
               canPreventDefault: true,
             });
             if (!isFocused && !event.defaultPrevented) {
-              navigation.navigate(route.name, route.params);
+              navigateToTab(route.key);
             }
           };
 
           const onLongPress = () => {
-            navigation.emit({
+            emitter.emit({
               type: 'tabLongPress',
               target: route.key,
             });
