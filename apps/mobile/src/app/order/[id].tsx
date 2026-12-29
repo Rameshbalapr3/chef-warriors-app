@@ -6,6 +6,7 @@ import { RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
+import { FadeInView } from '@/components/ui/Motion';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { StatusPill } from '@/components/ui/StatusPill';
@@ -119,24 +120,26 @@ export default function OrderDetailScreen() {
         />
       }>
       {confirmed === '1' ? (
-        <View
-          style={[
-            styles.confirmCard,
-            AppShadows.sm,
-            { backgroundColor: colors.successSoft, borderColor: colors.success },
-          ]}>
-          <View style={[styles.confirmRing, { backgroundColor: colors.surface }]}>
-            <Ionicons name="checkmark-circle" size={34} color={colors.success} />
+        <FadeInView offsetY={14} duration={360}>
+          <View
+            style={[
+              styles.confirmCard,
+              AppShadows.sm,
+              { backgroundColor: colors.successSoft, borderColor: colors.success },
+            ]}>
+            <View style={[styles.confirmRing, { backgroundColor: colors.surface }]}>
+              <Ionicons name="checkmark-circle" size={34} color={colors.success} />
+            </View>
+            <View style={styles.confirmCopy}>
+              <Text style={[styles.confirmTitle, { color: colors.text }]}>
+                Order Confirmed!
+              </Text>
+              <Text style={[styles.confirmSub, { color: colors.textSecondary }]}>
+                Your order {order.order_number} has been placed successfully.
+              </Text>
+            </View>
           </View>
-          <View style={styles.confirmCopy}>
-            <Text style={[styles.confirmTitle, { color: colors.text }]}>
-              Order Confirmed!
-            </Text>
-            <Text style={[styles.confirmSub, { color: colors.textSecondary }]}>
-              Your order {order.order_number} has been placed successfully.
-            </Text>
-          </View>
-        </View>
+        </FadeInView>
       ) : null}
 
       {/* Header Summary */}

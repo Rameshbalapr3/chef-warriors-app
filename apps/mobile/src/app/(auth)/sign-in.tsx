@@ -8,6 +8,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { AppInput, type AppInputRef } from '@/components/ui/AppInput';
+import { FadeInView } from '@/components/ui/Motion';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ConfigNoticeBanner } from '@/components/ui/StateViews';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -166,26 +167,28 @@ export default function SignInScreen() {
         {!isConfigured ? <ConfigNoticeBanner /> : null}
 
         {/* Centered Editorial Welcome Copy */}
-        <View style={styles.welcomeBlock}>
+        <FadeInView offsetY={10}>
+          <View style={styles.welcomeBlock}>
           <Text style={[styles.welcomeTitle, { color: colors.text }]}>Welcome back!</Text>
           <Text style={[styles.welcomeSub, { color: colors.textSecondary }]}>
             {safeTarget === '/checkout'
               ? 'Sign in to complete your order and track live delivery.'
               : 'Sign in to order your favorite meals and track live delivery.'}
           </Text>
-          {cartCount > 0 ? (
-            <View
-              style={[
-                styles.cartBadge,
-                { backgroundColor: colors.primarySoft, borderColor: colors.borderStrong },
-              ]}>
-              <Ionicons name="bag-check-outline" size={14} color={colors.primary} />
-              <Text style={[styles.cartBadgeText, { color: colors.text }]}>
-                {cartCount} {cartCount === 1 ? 'item' : 'items'} saved in your cart
-              </Text>
-            </View>
-          ) : null}
-        </View>
+            {cartCount > 0 ? (
+              <View
+                style={[
+                  styles.cartBadge,
+                  { backgroundColor: colors.primarySoft, borderColor: colors.borderStrong },
+                ]}>
+                <Ionicons name="bag-check-outline" size={14} color={colors.primary} />
+                <Text style={[styles.cartBadgeText, { color: colors.text }]}>
+                  {cartCount} {cartCount === 1 ? 'item' : 'items'} saved in your cart
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </FadeInView>
 
         {serverError ? (
           <View

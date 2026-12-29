@@ -3,6 +3,8 @@ import { Tabs } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { BounceOnChange } from '@/components/ui/Motion';
+import { triggerTapHaptic } from '@/lib/haptics';
 import { selectCartCount, useCartStore } from '@/store/cartStore';
 import { AppRadius, AppShadows, AppSpacing } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -71,6 +73,7 @@ function CustomTabBar({ state, descriptors, emitter, navigateToTab, insets }: Ta
           const tint = isFocused ? colors.primary : colors.textMuted;
 
           const onPress = () => {
+            triggerTapHaptic('light');
             const event = emitter.emit({
               type: 'tabPress',
               target: route.key,
@@ -102,24 +105,26 @@ function CustomTabBar({ state, descriptors, emitter, navigateToTab, insets }: Ta
                 horizontalLayout ? styles.tabBtnHorizontal : styles.tabBtnVertical,
                 { opacity: pressed ? 0.72 : 1 },
               ]}>
-              <View
-                style={[
-                  styles.iconPill,
-                  isFocused ? { backgroundColor: colors.primarySoft } : null,
-                ]}>
-                <Ionicons
-                  name={isFocused ? config.activeIcon : config.inactiveIcon}
-                  size={isCompactPhone ? 20 : 22}
-                  color={tint}
-                />
-                {showBadge ? (
-                  <View style={[styles.badge, { backgroundColor: colors.primary }]}>
-                    <Text style={styles.badgeText} numberOfLines={1}>
-                      {cartCount > 99 ? '99+' : cartCount}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
+              <BounceOnChange triggerKey={isFocused ? 'active' : 'idle'}>
+                <View
+                  style={[
+                    styles.iconPill,
+                    isFocused ? { backgroundColor: colors.primarySoft } : null,
+                  ]}>
+                  <Ionicons
+                    name={isFocused ? config.activeIcon : config.inactiveIcon}
+                    size={isCompactPhone ? 20 : 22}
+                    color={tint}
+                  />
+                  {showBadge ? (
+                    <BounceOnChange triggerKey={cartCount} style={[styles.badge, { backgroundColor: colors.primary }]}>
+                      <Text style={styles.badgeText} numberOfLines={1}>
+                        {cartCount > 99 ? '99+' : cartCount}
+                      </Text>
+                    </BounceOnChange>
+                  ) : null}
+                </View>
+              </BounceOnChange>
 
               <Text
                 style={[

@@ -2,6 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { BounceOnChange, FadeInView } from '@/components/ui/Motion';
+import { triggerTapHaptic } from '@/lib/haptics';
 import { formatPaise } from '@/lib/money';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -28,42 +30,49 @@ export function BottomFloatingCartBar({
 
   return (
     <View style={[styles.wrapper, { left: horizontalPadding, right: horizontalPadding }]} pointerEvents="box-none">
-      <Pressable
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityLabel={`${ctaLabel}, ${itemCount} ${itemCount === 1 ? 'item' : 'items'}, ${formatPaise(subtotalPaise, currency)}`}
-        style={({ pressed }) => [
-          styles.bar,
-          AppShadows.floating,
-          {
-            backgroundColor: colors.primary,
-            transform: [{ scale: pressed ? 0.985 : 1 }],
-          },
-        ]}>
-        <View style={styles.left}>
-          {!isCompactPhone ? (
-            <View style={styles.countBadge}>
-              <Ionicons name="bag-handle" size={16} color="#FFFFFF" />
+      <FadeInView offsetY={16} duration={220}>
+        <Pressable
+          onPress={() => {
+            triggerTapHaptic('light');
+            onPress();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`${ctaLabel}, ${itemCount} ${itemCount === 1 ? 'item' : 'items'}, ${formatPaise(subtotalPaise, currency)}`}
+          style={({ pressed }) => [
+            styles.bar,
+            AppShadows.floating,
+            {
+              backgroundColor: colors.primary,
+              transform: [{ scale: pressed ? 0.985 : 1 }],
+            },
+          ]}>
+          <View style={styles.left}>
+            {!isCompactPhone ? (
+              <BounceOnChange triggerKey={itemCount}>
+                <View style={styles.countBadge}>
+                  <Ionicons name="bag-handle" size={16} color="#FFFFFF" />
+                </View>
+              </BounceOnChange>
+            ) : null}
+            <View style={styles.copy}>
+              <Text style={styles.countText} numberOfLines={1}>
+                {itemCount} {itemCount === 1 ? 'ITEM' : 'ITEMS'} ADDED
+              </Text>
+              <Text style={styles.totalText} numberOfLines={1}>
+                {formatPaise(subtotalPaise, currency)}{' '}
+                <Text style={styles.plusTax}>+ taxes</Text>
+              </Text>
             </View>
-          ) : null}
-          <View style={styles.copy}>
-            <Text style={styles.countText} numberOfLines={1}>
-              {itemCount} {itemCount === 1 ? 'ITEM' : 'ITEMS'} ADDED
-            </Text>
-            <Text style={styles.totalText} numberOfLines={1}>
-              {formatPaise(subtotalPaise, currency)}{' '}
-              <Text style={styles.plusTax}>+ taxes</Text>
-            </Text>
           </View>
-        </View>
 
-        <View style={styles.ctaPill}>
-          <Text style={[styles.ctaText, { color: colors.primary }]} numberOfLines={1}>
-            {ctaLabel}
-          </Text>
-          <Ionicons name="arrow-forward" size={15} color={colors.primary} />
-        </View>
-      </Pressable>
+          <View style={styles.ctaPill}>
+            <Text style={[styles.ctaText, { color: colors.primary }]} numberOfLines={1}>
+              {ctaLabel}
+            </Text>
+            <Ionicons name="arrow-forward" size={15} color={colors.primary} />
+          </View>
+        </Pressable>
+      </FadeInView>
     </View>
   );
 }

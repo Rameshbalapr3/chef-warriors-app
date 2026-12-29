@@ -42,6 +42,7 @@ function RootNavigator() {
           headerTitleStyle: { fontWeight: '700', fontSize: 17 },
           headerBackButtonDisplayMode: 'minimal',
           headerShadowVisible: false,
+          animation: 'slide_from_right',
           contentStyle: { backgroundColor: colors.background },
         }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />

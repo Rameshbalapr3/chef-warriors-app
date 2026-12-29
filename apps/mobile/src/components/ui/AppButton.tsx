@@ -10,6 +10,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+import { triggerTapHaptic } from '@/lib/haptics';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
@@ -102,7 +103,10 @@ export function AppButton({
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled: isDisabled, busy: loading }}
       disabled={isDisabled}
-      onPress={onPress}
+      onPress={() => {
+        if (!isDisabled) triggerTapHaptic('light');
+        onPress();
+      }}
       style={({ pressed }) => [
         styles.base,
         fullWidth && styles.fullWidth,

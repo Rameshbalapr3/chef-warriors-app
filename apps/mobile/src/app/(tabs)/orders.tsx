@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
+import { FadeInView } from '@/components/ui/Motion';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { StatusPill } from '@/components/ui/StatusPill';
@@ -327,7 +328,11 @@ export default function OrdersScreen() {
             {section.title}
           </Text>
         )}
-        renderItem={({ item }) => <OrderListCard order={item} onReorder={handleReorder} />}
+        renderItem={({ item, index }) => (
+          <FadeInView delay={Math.min(index, 5) * 40} offsetY={10}>
+            <OrderListCard order={item} onReorder={handleReorder} />
+          </FadeInView>
+        )}
         ItemSeparatorComponent={() => <View style={{ height: AppSpacing.md }} />}
         SectionSeparatorComponent={() => <View style={{ height: AppSpacing.sm }} />}
         ListEmptyComponent={() => {

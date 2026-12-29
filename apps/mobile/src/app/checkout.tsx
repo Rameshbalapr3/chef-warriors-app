@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
+import { AnimatedProgressBar, BounceOnChange, FadeInView } from '@/components/ui/Motion';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { StatusPill } from '@/components/ui/StatusPill';
@@ -277,21 +278,29 @@ export default function CheckoutScreen() {
         AppShadows.floating,
         { backgroundColor: colors.surface, borderTopColor: colors.border },
       ]}>
-      <AppButton
-        title={
-          totals
-            ? `Place COD Order • ${formatPaise(totals.total_paise, currency)}`
-            : 'Place COD Order'
-        }
-        loading={isPlacingOrder}
-        disabled={!canPlaceOrder}
-        onPress={handlePlaceOrder}
-      />
+      <BounceOnChange triggerKey={totals?.total_paise ?? 0}>
+        <AppButton
+          title={
+            totals
+              ? `Place COD Order • ${formatPaise(totals.total_paise, currency)}`
+              : 'Place COD Order'
+          }
+          loading={isPlacingOrder}
+          disabled={!canPlaceOrder}
+          onPress={handlePlaceOrder}
+        />
+      </BounceOnChange>
       <Text style={[styles.milestoneNote, { color: colors.textMuted }]}>
         Final prices, availability, and coupon rules are verified securely on the server.
       </Text>
     </View>
   );
+
+  const readinessPercent = !activeAddress
+    ? 33
+    : !confirmedReview
+      ? 68
+      : 100;
 
   return (
     <ScreenContainer
@@ -300,19 +309,52 @@ export default function CheckoutScreen() {
       edges={['left', 'right', 'bottom']}
       contentStyle={styles.scrollContent}
       stickyFooter={stickyFooter}>
+      <FadeInView offsetY={8}>
+        <View
+          style={[
+            styles.progressHeaderCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <View style={styles.progressStepsRow}>
+            <Text style={[styles.progressStepLabel, { color: colors.primary }]}>1. Address</Text>
+            <Text
+              style={[
+                styles.progressStepLabel,
+                { color: activeAddress ? colors.primary : colors.textMuted },
+              ]}>
+              2. Payment
+            </Text>
+            <Text
+              style={[
+                styles.progressStepLabel,
+                { color: confirmedReview ? colors.success : colors.textMuted },
+              ]}>
+              3. Place Order
+            </Text>
+          </View>
+          <AnimatedProgressBar
+            progressPercent={readinessPercent}
+            trackColor={colors.surfaceMuted}
+            fillColor={confirmedReview ? colors.success : colors.primary}
+            height={5}
+          />
+        </View>
+      </FadeInView>
+
       {/* 1. Restaurant Availability & Delivery Eligibility */}
-      <View
-        style={[
-          styles.card,
-          AppShadows.xs,
-          {
-            backgroundColor: colors.surface,
-            borderColor:
-              restaurantOpen && deliveryEligible && !reviewErrorMessage
-                ? colors.border
-                : colors.danger,
-          },
-        ]}>
+      <FadeInView delay={40} offsetY={10}>
+        <View
+          style={[
+            styles.card,
+            AppShadows.xs,
+            {
+              backgroundColor: colors.surface,
+              borderColor:
+                restaurantOpen && deliveryEligible && !reviewErrorMessage
+                  ? colors.border
+                  : colors.danger,
+            },
+          ]}>
         <View style={styles.cardHeader}>
           <View style={styles.statusHeader}>
             <Ionicons
@@ -383,7 +425,8 @@ export default function CheckoutScreen() {
             </Text>
           </View>
         ) : null}
-      </View>
+        </View>
+      </FadeInView>
 
       {/* 2. Delivery Address */}
       <View
@@ -841,6 +884,22 @@ const styles = StyleSheet.create({
     paddingTop: AppSpacing.md,
     paddingBottom: AppSpacing.xl,
     gap: AppSpacing.md,
+  },
+  progressHeaderCard: {
+    paddingHorizontal: AppSpacing.lg,
+    paddingVertical: AppSpacing.md,
+    borderRadius: AppRadius.lg,
+    borderWidth: 1,
+    gap: AppSpacing.sm,
+  },
+  progressStepsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  progressStepLabel: {
+    ...AppTypography.caption,
+    fontWeight: '700',
   },
   card: {
     padding: AppSpacing.lg,

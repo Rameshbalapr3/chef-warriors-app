@@ -5,6 +5,7 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
+import { FadeInView } from '@/components/ui/Motion';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { StatusPill } from '@/components/ui/StatusPill';
@@ -176,22 +177,22 @@ export default function AddressesScreen() {
             message="Add your Home, Work, or Other delivery address to speed up checkout."
           />
         ) : (
-          addresses.map((addr) => {
+          addresses.map((addr, idx) => {
             const isSelected = activeAddress?.id === addr.id;
             const iconName = LABEL_ICONS[addr.label] ?? 'location';
 
             return (
-              <View
-                key={addr.id}
-                style={[
-                  styles.card,
-                  AppShadows.xs,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: isSelected ? colors.primary : colors.border,
-                    borderWidth: isSelected ? 1.5 : 1,
-                  },
-                ]}>
+              <FadeInView key={addr.id} delay={Math.min(idx, 5) * 45} offsetY={10}>
+                <View
+                  style={[
+                    styles.card,
+                    AppShadows.xs,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: isSelected ? colors.primary : colors.border,
+                      borderWidth: isSelected ? 1.5 : 1,
+                    },
+                  ]}>
                 <View style={styles.cardTop}>
                   <Pressable
                     onPress={() => handleSelect(addr)}
@@ -274,6 +275,7 @@ export default function AddressesScreen() {
                   </View>
                 </View>
               </View>
+              </FadeInView>
             );
           })
         )}

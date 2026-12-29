@@ -5,6 +5,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
+import { FadeInView, PulseBeacon } from '@/components/ui/Motion';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
 import { useUiStore } from '@/store/uiStore';
@@ -27,64 +28,74 @@ export default function OnboardingScreen() {
 
   return (
     <ScreenContainer scrollable contentStyle={styles.container} edges={['top', 'bottom', 'left', 'right']}>
-      <View style={styles.hero}>
-        <View style={[styles.logoHalo, { backgroundColor: colors.primarySoft }]}>
-          {settings?.logo_url ? (
-            <Image
-              source={{ uri: settings.logo_url }}
-              style={styles.logoImg}
-              contentFit="cover"
-            />
-          ) : (
-            <View style={[styles.logoBadge, AppShadows.md, { backgroundColor: colors.darkSurface }]}>
-              <Ionicons name="restaurant" size={40} color="#FFFFFF" />
-            </View>
-          )}
-        </View>
+      <FadeInView offsetY={16} duration={360}>
+        <View style={styles.hero}>
+          <View style={[styles.logoHalo, { backgroundColor: colors.primarySoft }]}>
+            {settings?.logo_url ? (
+              <Image
+                source={{ uri: settings.logo_url }}
+                style={styles.logoImg}
+                contentFit="cover"
+              />
+            ) : (
+              <View style={[styles.logoBadge, AppShadows.md, { backgroundColor: colors.darkSurface }]}>
+                <Ionicons name="restaurant" size={40} color="#FFFFFF" />
+              </View>
+            )}
+          </View>
 
-        <View style={[styles.eyebrowPill, { backgroundColor: colors.primarySoft }]}>
-          <Ionicons name="flame" size={13} color={colors.primary} />
-          <Text style={[styles.eyebrowText, { color: colors.primary }]}>
-            CRAFTED FRESH TO ORDER
-          </Text>
-        </View>
+          <View style={[styles.eyebrowPill, { backgroundColor: colors.primarySoft }]}>
+            <PulseBeacon color={colors.primary} size={7} />
+            <Text style={[styles.eyebrowText, { color: colors.primary }]}>
+              CRAFTED FRESH TO ORDER
+            </Text>
+          </View>
 
-        <Text style={[styles.title, { color: colors.text }]}>{brandName}</Text>
-        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{tagline}</Text>
-      </View>
+          <Text style={[styles.title, { color: colors.text }]}>{brandName}</Text>
+          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{tagline}</Text>
+        </View>
+      </FadeInView>
 
       <View style={styles.highlights}>
-        <FeatureRow
-          icon="flash"
-          title="Live kitchen menu"
-          subtitle="Real-time availability, portion sizes, and add-ons."
-        />
-        <FeatureRow
-          icon="shield-checkmark"
-          title="Secure checkout"
-          subtitle="Pay via Razorpay or Cash on Delivery with verified totals."
-        />
-        <FeatureRow
-          icon="navigate"
-          title="Live order status"
-          subtitle="Track every step from preparation to doorstep delivery."
-        />
+        <FadeInView delay={90} offsetY={14}>
+          <FeatureRow
+            icon="flash"
+            title="Live kitchen menu"
+            subtitle="Real-time availability, portion sizes, and add-ons."
+          />
+        </FadeInView>
+        <FadeInView delay={160} offsetY={14}>
+          <FeatureRow
+            icon="shield-checkmark"
+            title="Secure checkout"
+            subtitle="Pay via Razorpay or Cash on Delivery with verified totals."
+          />
+        </FadeInView>
+        <FadeInView delay={230} offsetY={14}>
+          <FeatureRow
+            icon="navigate"
+            title="Live order status"
+            subtitle="Track every step from preparation to doorstep delivery."
+          />
+        </FadeInView>
       </View>
 
-      <View style={styles.actions}>
-        <AppButton
-          title="Browse Menu"
-          size="lg"
-          rightIcon="arrow-forward"
-          onPress={() => handleContinue('/(tabs)')}
-        />
-        <AppButton
-          title="Sign In / Create Account"
-          variant="outline"
-          size="lg"
-          onPress={() => handleContinue('/(auth)/sign-in')}
-        />
-      </View>
+      <FadeInView delay={300} offsetY={12}>
+        <View style={styles.actions}>
+          <AppButton
+            title="Browse Menu"
+            size="lg"
+            rightIcon="arrow-forward"
+            onPress={() => handleContinue('/(tabs)')}
+          />
+          <AppButton
+            title="Sign In / Create Account"
+            variant="outline"
+            size="lg"
+            onPress={() => handleContinue('/(auth)/sign-in')}
+          />
+        </View>
+      </FadeInView>
     </ScreenContainer>
   );
 }

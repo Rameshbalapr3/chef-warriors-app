@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { type InfiniteData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -15,6 +15,7 @@ import {
 
 import { BottomFloatingCartBar } from '@/components/ui/BottomFloatingBar';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
+import { BounceOnChange, FadeInView, PulseBeacon } from '@/components/ui/Motion';
 import { QuantityStepper } from '@/components/ui/QuantityStepper';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { SectionHeader } from '@/components/ui/SectionHeader';
@@ -28,6 +29,7 @@ import {
 import { StatusPill } from '@/components/ui/StatusPill';
 import { useAuth } from '@/features/auth/AuthContext';
 import { ProductCard } from '@/features/menu/ProductCard';
+import { getDishVisualTheme } from '@/features/menu/dishVisuals';
 import {
   useCategoriesQuery,
   useFeaturedProductsQuery,
@@ -52,15 +54,15 @@ import { useResponsive } from '@/theme/useResponsive';
 import type { Order, Product } from '@/types/database';
 
 const CATEGORY_ICONS: (keyof typeof Ionicons.glyphMap)[] = [
-  'flame-outline',
-  'pizza-outline',
-  'cafe-outline',
-  'ice-cream-outline',
-  'fast-food-outline',
+  'flame',
+  'pizza',
+  'cafe',
+  'ice-cream',
+  'fast-food',
 ];
 
 export default function HomeScreen() {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const qc = useQueryClient();
   const {
     horizontalPadding,
@@ -84,6 +86,8 @@ export default function HomeScreen() {
   const featuredQuery = useFeaturedProductsQuery();
   const productsQuery = useProductsQuery({ categoryId: selectedCategoryId });
   const offersQuery = usePublicOffersQuery();
+  const offersScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const offersPausedRef = useRef(false);
   const addressesQuery = useQuery({
     queryKey: ['addresses', user?.id],
     queryFn: () => fetchAddresses(user!.id),
@@ -118,7 +122,21 @@ export default function HomeScreen() {
   }, [cachedOrdersData]);
 
   const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
-  const offers = offersQuery.data ?? [];
+  const offers = useMemo(() => offersQuery.data ?? [], [offersQuery.data]);
+
+  // Smooth auto-sliding offers carousel when multiple deals are active
+  useEffect(() => {
+    const isTestEnv = typeof process !== 'undefined' && typeof process.env?.JEST_WORKER_ID === 'string';
+    if (isTestEnv || offers.length <= 1) return;
+    let activeIdx = 0;
+    const stepWidth = offerCardWidth + AppSpacing.md;
+    const timer = setInterval(() => {
+      if (offersPausedRef.current) return;
+      activeIdx = (activeIdx + 1) % offers.length;
+      offersScrollRef.current?.scrollTo({ x: activeIdx * stepWidth, animated: true });
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [offerCardWidth, offers.length]);
 
   const matchesQuickFilters = (p: Product) => {
     if (vegOnly && p.dietary_label !== 'veg' && p.dietary_label !== 'vegan') {
@@ -255,7 +273,13 @@ export default function HomeScreen() {
               </View>
             ) : null}
 
-            {/* 1. Delivery Location & Cart Top Bar */}
+            {/* 1. Elevated Top Utility + Search + Filter Card */}
+            <View
+              style={[
+                styles.topUtilitySheet,
+                AppShadows.sm,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
             <View style={styles.topUtilityRow}>
               <Pressable
                 onPress={() =>
@@ -306,9 +330,9 @@ export default function HomeScreen() {
                 ]}>
                 <Ionicons name="bag-handle-outline" size={20} color={colors.text} />
                 {cartCount > 0 ? (
-                  <View style={[styles.badge, { backgroundColor: colors.primary }]}>
+                  <BounceOnChange triggerKey={cartCount} style={[styles.badge, { backgroundColor: colors.primary }]}>
                     <Text style={styles.badgeText}>{cartCount}</Text>
-                  </View>
+                  </BounceOnChange>
                 ) : null}
               </Pressable>
             </View>
@@ -345,7 +369,9 @@ export default function HomeScreen() {
                     opacity: pressed ? 0.85 : 1,
                   },
                 ]}>
-                <View style={styles.activeOrderDot} />
+                <View style={styles.activeOrderDotWrap}>
+                  <PulseBeacon color="#16A34A" size={8} />
+                </View>
                 <Text style={[styles.activeOrderStripText, { color: colors.text }]} numberOfLines={1}>
                   Order #{activeOrder.order_number} • {ORDER_STATUS_META[activeOrder.status].label}
                 </Text>
@@ -360,14 +386,17 @@ export default function HomeScreen() {
               accessibilityLabel="Search menu"
               style={({ pressed }) => [
                 styles.searchShortcut,
-                AppShadows.xs,
+                AppShadows.sm,
                 {
                   backgroundColor: colors.surface,
                   borderColor: colors.border,
                   opacity: pressed ? 0.92 : 1,
+                  transform: [{ scale: pressed ? 0.99 : 1 }],
                 },
               ]}>
-              <Ionicons name="search" size={19} color={colors.primary} />
+              <View style={[styles.searchIconPill, { backgroundColor: colors.primarySoft }]}>
+                <Ionicons name="search" size={17} color={colors.primary} />
+              </View>
               <Text style={[styles.searchPlaceholder, { color: colors.textMuted }]} numberOfLines={1}>
                 Search dishes, bowls, beverages...
               </Text>
@@ -446,111 +475,115 @@ export default function HomeScreen() {
                 </Pressable>
               ) : null}
             </View>
+            </View>
 
-            {/* 3. Elegant Restaurant Brand Card */}
-            <View
-              style={[
-                styles.heroCard,
-                AppShadows.sm,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}>
-              {settings?.banner_url ? (
-                <Image
-                  source={{ uri: settings.banner_url }}
-                  style={[styles.heroBannerImage, { height: heroBannerHeight }]}
-                  contentFit="cover"
-                />
-              ) : null}
+            {/* 3. Signature Dark-Roast Culinary Brand Showcase Card */}
+            <FadeInView delay={60} offsetY={10}>
+              <View
+                style={[
+                  styles.heroCard,
+                  AppShadows.md,
+                  { backgroundColor: colors.darkSurface, borderColor: 'rgba(255,255,255,0.08)' },
+                ]}>
+                <View style={styles.heroGlowTopRight} pointerEvents="none" />
+                <View style={styles.heroGlowBottomLeft} pointerEvents="none" />
 
-              <View style={styles.heroInner}>
-                <View style={styles.heroTopRow}>
-                  {settings?.logo_url ? (
-                    <Image
-                      source={{ uri: settings.logo_url }}
-                      style={[styles.brandLogo, { borderColor: colors.border }]}
-                      contentFit="cover"
-                      accessibilityLabel="Restaurant logo"
-                    />
-                  ) : (
-                    <View style={[styles.brandEmblem, { backgroundColor: colors.darkSurface }]}>
-                      <Ionicons name="restaurant" size={24} color="#FFFFFF" />
-                    </View>
-                  )}
+                {settings?.banner_url ? (
+                  <Image
+                    source={{ uri: settings.banner_url }}
+                    style={[styles.heroBannerImage, { height: Math.min(heroBannerHeight, 108) }]}
+                    contentFit="cover"
+                  />
+                ) : null}
 
-                  <View style={styles.brandCopy}>
-                    <Text style={[styles.brandName, { color: colors.text }]} numberOfLines={1}>
-                      {settings?.name ?? 'Chef Warriors'}
-                    </Text>
-                    <Text style={[styles.branchText, { color: colors.textSecondary }]} numberOfLines={1}>
-                      {settings?.branch_name ?? 'Signature Kitchen'}
-                      {settings?.city ? ` • ${settings.city}` : ''}
-                    </Text>
-                    {settings?.tagline ? (
-                      <Text style={[styles.tagline, { color: colors.textMuted }]} numberOfLines={1}>
-                        {settings.tagline}
+                <View style={styles.heroInner}>
+                  <View style={styles.heroTopRow}>
+                    {settings?.logo_url ? (
+                      <Image
+                        source={{ uri: settings.logo_url }}
+                        style={[styles.brandLogo, { borderColor: 'rgba(255,255,255,0.18)' }]}
+                        contentFit="cover"
+                        accessibilityLabel="Restaurant logo"
+                      />
+                    ) : (
+                      <View style={[styles.brandEmblem, { backgroundColor: colors.primary }]}>
+                        <Ionicons name="restaurant" size={22} color="#FFFFFF" />
+                      </View>
+                    )}
+
+                    <View style={styles.brandCopy}>
+                      <Text style={styles.brandNameLight} numberOfLines={1}>
+                        {settings?.name ?? 'Chef Warriors'}
                       </Text>
+                      <Text style={styles.branchTextLight} numberOfLines={1}>
+                        {settings?.branch_name ?? 'Signature Kitchen'}
+                        {settings?.city ? ` • ${settings.city}` : ''}
+                      </Text>
+                      {settings?.tagline ? (
+                        <Text style={styles.taglineLight} numberOfLines={1}>
+                          {settings.tagline}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  <View style={styles.heroMetaRow}>
+                    <StatusPill
+                      label={openStatus.label}
+                      tone={openStatus.isOpen ? 'success' : 'danger'}
+                      showDot
+                    />
+
+                    {settings?.delivery_enabled !== false ? (
+                      <View style={styles.heroDarkChip}>
+                        <Ionicons name="time-outline" size={13} color="#FDBA74" />
+                        <Text style={styles.heroDarkChipText}>
+                          {settings?.estimated_prep_minutes ?? 20}–
+                          {settings?.estimated_delivery_minutes ?? 35} mins
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.heroDarkChip}>
+                        <Ionicons name="pause-circle-outline" size={13} color="#FCA5A5" />
+                        <Text style={[styles.heroDarkChipText, { color: '#FCA5A5' }]}>
+                          Delivery paused
+                        </Text>
+                      </View>
+                    )}
+
+                    {settings?.min_order_paise ? (
+                      <View style={styles.heroDarkChip}>
+                        <Ionicons name="wallet-outline" size={13} color="#FDBA74" />
+                        <Text style={styles.heroDarkChipText}>
+                          Min {formatPaise(settings.min_order_paise, currency)}
+                        </Text>
+                      </View>
                     ) : null}
                   </View>
-                </View>
 
-                <View style={[styles.heroDivider, { backgroundColor: colors.border }]} />
-
-                <View style={styles.heroMetaRow}>
-                  <StatusPill
-                    label={openStatus.label}
-                    tone={openStatus.isOpen ? 'success' : 'danger'}
-                    showDot
-                  />
-
-                  {settings?.delivery_enabled !== false ? (
-                    <View style={styles.metaChip}>
-                      <Ionicons name="time-outline" size={14} color={colors.textSecondary} />
-                      <Text style={[styles.metaChipText, { color: colors.textSecondary }]}>
-                        {settings?.estimated_prep_minutes ?? 20}–
-                        {settings?.estimated_delivery_minutes ?? 35} mins
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.metaChip}>
-                      <Ionicons name="pause-circle-outline" size={14} color={colors.danger} />
-                      <Text style={[styles.metaChipText, { color: colors.danger }]}>
-                        Delivery paused
-                      </Text>
-                    </View>
-                  )}
-
-                  {settings?.min_order_paise ? (
-                    <View style={styles.metaChip}>
-                      <Ionicons name="wallet-outline" size={14} color={colors.textSecondary} />
-                      <Text style={[styles.metaChipText, { color: colors.textSecondary }]}>
-                        Min {formatPaise(settings.min_order_paise, currency)}
+                  {settings ? (
+                    <View style={styles.deliveryRibbonDark}>
+                      <Ionicons name="bicycle" size={15} color="#FB923C" />
+                      <Text style={styles.deliveryRibbonTextDark} numberOfLines={2}>
+                        {(() => {
+                          const effectiveFee =
+                            deliveryCheck?.deliveryEligible &&
+                            deliveryCheck.zoneDeliveryFeePaise !== null
+                              ? deliveryCheck.zoneDeliveryFeePaise
+                              : settings.base_delivery_fee_paise;
+                          if (effectiveFee === 0) return 'Free delivery on all orders';
+                          if (settings.free_delivery_above_paise) {
+                            return `Delivery ${formatPaise(effectiveFee, currency)} • Free above ${formatPaise(settings.free_delivery_above_paise, currency)}`;
+                          }
+                          return `Delivery ${formatPaise(effectiveFee, currency)}`;
+                        })()}
+                        {todayHours ? ` • ${todayHours}` : ''}
                       </Text>
                     </View>
                   ) : null}
                 </View>
-
-                {settings ? (
-                  <View style={[styles.deliveryRibbon, { backgroundColor: colors.surfaceTint }]}>
-                    <Ionicons name="bicycle-outline" size={16} color={colors.primary} />
-                    <Text style={[styles.deliveryRibbonText, { color: colors.textSecondary }]}>
-                      {(() => {
-                        const effectiveFee =
-                          deliveryCheck?.deliveryEligible &&
-                          deliveryCheck.zoneDeliveryFeePaise !== null
-                            ? deliveryCheck.zoneDeliveryFeePaise
-                            : settings.base_delivery_fee_paise;
-                        if (effectiveFee === 0) return 'Free delivery on all orders';
-                        if (settings.free_delivery_above_paise) {
-                          return `Delivery ${formatPaise(effectiveFee, currency)} • Free above ${formatPaise(settings.free_delivery_above_paise, currency)}`;
-                        }
-                        return `Delivery ${formatPaise(effectiveFee, currency)}`;
-                      })()}
-                      {todayHours ? ` • ${todayHours}` : ''}
-                    </Text>
-                  </View>
-                ) : null}
               </View>
-            </View>
+            </FadeInView>
 
             {/* 4. Promotional Offers Strip */}
             {offers.length > 0 ? (
@@ -570,47 +603,70 @@ export default function HomeScreen() {
                         accessibilityRole="button"
                         accessibilityLabel={`Promo code ${offer.code}`}
                         style={({ pressed }) => [
-                          styles.offerCard,
-                          styles.offerCardFull,
+                          styles.offerTicket,
                           AppShadows.sm,
                           {
-                            backgroundColor: colors.darkSurface,
-                            borderColor: isApplied ? colors.primary : colors.border,
+                            backgroundColor: colors.surface,
+                            borderColor: isApplied ? colors.primary : colors.primaryBorder,
                             opacity: pressed ? 0.92 : 1,
+                            transform: [{ scale: pressed ? 0.985 : 1 }],
                           },
                         ]}>
-                        <View style={styles.offerTop}>
-                          <View style={[styles.offerCodeBadge, { backgroundColor: colors.primary }]}>
-                            <Ionicons name="pricetag" size={11} color="#FFFFFF" />
-                            <Text style={[styles.offerCodeText, { color: '#FFFFFF' }]}>
-                              {offer.code}
-                            </Text>
+                        <View style={[styles.offerAccentStrip, { backgroundColor: colors.primary }]} />
+                        <View style={[styles.ticketNotchLeft, { backgroundColor: colors.background, borderColor: isApplied ? colors.primary : colors.primaryBorder }]} />
+                        <View style={[styles.ticketNotchRight, { backgroundColor: colors.background, borderColor: isApplied ? colors.primary : colors.primaryBorder }]} />
+                        <View style={styles.offerTicketBody}>
+                          <View style={styles.offerTop}>
+                            <View style={[styles.offerCodeBadge, { backgroundColor: colors.primarySoft }]}>
+                              <Ionicons name="pricetag" size={11} color={colors.primary} />
+                              <Text style={[styles.offerCodeText, { color: colors.primary }]}>
+                                {offer.code}
+                              </Text>
+                            </View>
+                            <View
+                              style={[
+                                styles.offerActionPill,
+                                {
+                                  backgroundColor: isApplied ? colors.successSoft : colors.primary,
+                                },
+                              ]}>
+                              <Text
+                                style={[
+                                  styles.offerApplyHint,
+                                  { color: isApplied ? colors.success : '#FFFFFF' },
+                                ]}>
+                                {isApplied ? 'Applied ✓' : 'Tap to apply'}
+                              </Text>
+                            </View>
                           </View>
-                          <Text
-                            style={[
-                              styles.offerApplyHint,
-                              { color: isApplied ? colors.success : colors.primary },
-                            ]}>
-                            {isApplied ? 'Applied ✓' : 'Tap to apply'}
+                          <Text style={[styles.offerTitle, { color: colors.text }]} numberOfLines={2}>
+                            {offer.title}
                           </Text>
+                          {offer.min_order_paise > 0 ? (
+                            <Text
+                              style={[styles.offerMin, { color: colors.textSecondary }]}
+                              numberOfLines={1}>
+                              Valid on orders above {formatPaise(offer.min_order_paise, currency)}
+                            </Text>
+                          ) : null}
                         </View>
-                        <Text style={[styles.offerTitle, { color: '#FFFFFF' }]} numberOfLines={2}>
-                          {offer.title}
-                        </Text>
-                        {offer.min_order_paise > 0 ? (
-                          <Text
-                            style={[styles.offerMin, { color: 'rgba(255,255,255,0.72)' }]}
-                            numberOfLines={1}>
-                            Min. order {formatPaise(offer.min_order_paise, currency)}
-                          </Text>
-                        ) : null}
                       </Pressable>
                     );
                   })()
                 ) : (
                   <ScrollView
+                    ref={offersScrollRef}
                     horizontal
                     showsHorizontalScrollIndicator={false}
+                    onTouchStart={() => {
+                      offersPausedRef.current = true;
+                    }}
+                    onScrollBeginDrag={() => {
+                      offersPausedRef.current = true;
+                    }}
+                    onScrollEndDrag={() => {
+                      offersPausedRef.current = false;
+                    }}
                     style={styles.horizontalScroll}
                     contentContainerStyle={styles.offersRow}>
                     {offers.map((offer, idx) => {
@@ -786,8 +842,15 @@ export default function HomeScreen() {
                     const hasOffer =
                       item.offer_price_paise !== null &&
                       item.offer_price_paise < item.price_paise;
+                    const discountPct = hasOffer
+                      ? Math.round(
+                          ((item.price_paise - item.offer_price_paise!) / item.price_paise) * 100,
+                        )
+                      : 0;
                     const cartEntry = simpleCartItemByProductId.get(item.id);
+                    const customCartCount = totalCartQtyByProductId.get(item.id) ?? 0;
                     const requiresCustomization = productRequiresCustomization(item);
+                    const dishTheme = getDishVisualTheme(item);
 
                     return (
                       <View
@@ -798,7 +861,8 @@ export default function HomeScreen() {
                           {
                             width: featuredCardWidth,
                             backgroundColor: colors.surface,
-                            borderColor: colors.border,
+                            borderColor:
+                              customCartCount > 0 ? colors.primaryBorder : colors.border,
                           },
                         ]}>
                         <Pressable
@@ -819,14 +883,29 @@ export default function HomeScreen() {
                               <View
                                 style={[
                                   styles.featuredImgPlaceholder,
-                                  { backgroundColor: colors.surfaceTint },
+                                  {
+                                    backgroundColor: isDark
+                                      ? dishTheme.bgDark
+                                      : dishTheme.bgLight,
+                                  },
                                 ]}>
                                 <View
                                   style={[
-                                    styles.featuredPlate,
-                                    { backgroundColor: colors.primarySoft },
+                                    styles.featuredPlateOuter,
+                                    { backgroundColor: dishTheme.ringColor },
                                   ]}>
-                                  <Ionicons name="flame" size={24} color={colors.primary} />
+                                  <View
+                                    style={[
+                                      styles.featuredPlate,
+                                      AppShadows.xs,
+                                      { backgroundColor: colors.surface },
+                                    ]}>
+                                    <Ionicons
+                                      name={dishTheme.icon}
+                                      size={22}
+                                      color={dishTheme.accent}
+                                    />
+                                  </View>
                                 </View>
                               </View>
                             )}
@@ -835,13 +914,24 @@ export default function HomeScreen() {
                               <DietaryBadge label={item.dietary_label} size="sm" />
                             </View>
 
-                            {hasOffer ? (
+                            {discountPct > 0 ? (
                               <View
                                 style={[
                                   styles.featuredOfferOverlay,
                                   { backgroundColor: colors.primary },
                                 ]}>
-                                <Text style={styles.featuredOfferText}>OFFER</Text>
+                                <Text style={styles.featuredOfferText}>
+                                  {discountPct}% OFF
+                                </Text>
+                              </View>
+                            ) : null}
+
+                            {item.prep_time_minutes ? (
+                              <View style={styles.featuredPrepOverlay}>
+                                <Ionicons name="time-outline" size={11} color="#FFFFFF" />
+                                <Text style={styles.featuredPrepOverlayText}>
+                                  {item.prep_time_minutes}m
+                                </Text>
                               </View>
                             ) : null}
                           </View>
@@ -852,10 +942,9 @@ export default function HomeScreen() {
                               numberOfLines={2}>
                               {item.name}
                             </Text>
-
-                            {item.prep_time_minutes ? (
-                              <Text style={[styles.featuredPrep, { color: colors.textMuted }]}>
-                                {item.prep_time_minutes} min prep
+                            {requiresCustomization ? (
+                              <Text style={[styles.featuredCustomTag, { color: colors.textMuted }]}>
+                                {customCartCount > 0 ? `${customCartCount} in cart • Customisable` : 'Customisable'}
                               </Text>
                             ) : null}
                           </View>
@@ -890,14 +979,21 @@ export default function HomeScreen() {
                               onPress={() => handleQuickAddOrOpen(item)}
                               accessibilityRole="button"
                               accessibilityLabel={`Add ${item.name}`}
-                              style={[
+                              style={({ pressed }) => [
                                 styles.miniAddBtn,
                                 {
-                                  backgroundColor: colors.primarySoft,
-                                  borderColor: colors.primaryBorder,
+                                  backgroundColor: item.is_available
+                                    ? colors.primary
+                                    : colors.surfaceMuted,
+                                  opacity: pressed ? 0.85 : 1,
+                                  transform: [{ scale: pressed ? 0.94 : 1 }],
                                 },
                               ]}>
-                              <Text style={[styles.miniAddText, { color: colors.primary }]}>
+                              <Text
+                                style={[
+                                  styles.miniAddText,
+                                  { color: item.is_available ? '#FFFFFF' : colors.textMuted },
+                                ]}>
                                 {item.is_available ? '+ Add' : 'Out'}
                               </Text>
                             </Pressable>
@@ -925,24 +1021,26 @@ export default function HomeScreen() {
             </View>
           </View>
         }
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const cartEntry = simpleCartItemByProductId.get(item.id);
           return (
-            <ProductCard
-              product={item}
-              currency={currency}
-              style={gridColumns > 1 ? styles.gridCardItem : undefined}
-              inCartQuantity={cartEntry?.quantity ?? 0}
-              totalCartQuantity={totalCartQtyByProductId.get(item.id) ?? 0}
-              onQuickAdd={() => handleQuickAddOrOpen(item)}
-              onIncrement={
-                cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity + 1) : undefined
-              }
-              onDecrement={
-                cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity - 1) : undefined
-              }
-              onPress={() => router.push({ pathname: '/product/[id]', params: { id: item.id } })}
-            />
+            <FadeInView delay={Math.min(index, 6) * 40} offsetY={10}>
+              <ProductCard
+                product={item}
+                currency={currency}
+                style={gridColumns > 1 ? styles.gridCardItem : undefined}
+                inCartQuantity={cartEntry?.quantity ?? 0}
+                totalCartQuantity={totalCartQtyByProductId.get(item.id) ?? 0}
+                onQuickAdd={() => handleQuickAddOrOpen(item)}
+                onIncrement={
+                  cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity + 1) : undefined
+                }
+                onDecrement={
+                  cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity - 1) : undefined
+                }
+                onPress={() => router.push({ pathname: '/product/[id]', params: { id: item.id } })}
+              />
+            </FadeInView>
           );
         }}
         ItemSeparatorComponent={() => <View style={{ height: AppSpacing.md }} />}
@@ -1048,11 +1146,9 @@ const styles = StyleSheet.create({
     borderRadius: AppRadius.md,
     borderWidth: 1,
   },
-  activeOrderDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#16A34A',
+  activeOrderDotWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   activeOrderStripText: {
     ...AppTypography.caption,
@@ -1082,6 +1178,13 @@ const styles = StyleSheet.create({
   inlineErrorText: {
     ...AppTypography.caption,
     flex: 1,
+  },
+  topUtilitySheet: {
+    padding: AppSpacing.md,
+    borderRadius: AppRadius.xl,
+    borderWidth: 1,
+    gap: AppSpacing.sm + 2,
+    width: '100%',
   },
   topUtilityRow: {
     flexDirection: 'row',
@@ -1148,22 +1251,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: AppSpacing.sm,
-    paddingLeft: AppSpacing.md,
+    paddingLeft: AppSpacing.xs + 2,
     paddingRight: AppSpacing.xs + 2,
-    height: 50,
-    borderRadius: AppRadius.lg,
+    height: 48,
+    borderRadius: AppRadius.pill,
     borderWidth: 1,
     width: '100%',
   },
+  searchIconPill: {
+    width: 34,
+    height: 34,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   searchPlaceholder: {
-    ...AppTypography.body,
+    ...AppTypography.bodySmall,
     flex: 1,
     minWidth: 0,
   },
   searchFilterBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: AppRadius.md,
+    width: 34,
+    height: 34,
+    borderRadius: AppRadius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1172,13 +1282,32 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
     width: '100%',
+    position: 'relative',
+  },
+  heroGlowTopRight: {
+    position: 'absolute',
+    top: -40,
+    right: -30,
+    width: 140,
+    height: 140,
+    borderRadius: 70,
+    backgroundColor: 'rgba(232, 93, 4, 0.22)',
+  },
+  heroGlowBottomLeft: {
+    position: 'absolute',
+    bottom: -50,
+    left: -25,
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: 'rgba(249, 115, 22, 0.14)',
   },
   heroBannerImage: {
     width: '100%',
-    height: 128,
+    height: 108,
   },
   heroInner: {
-    padding: AppSpacing.md,
+    padding: AppSpacing.md + 2,
     gap: AppSpacing.sm + 2,
   },
   heroTopRow: {
@@ -1187,14 +1316,14 @@ const styles = StyleSheet.create({
     gap: AppSpacing.md,
   },
   brandLogo: {
-    width: 52,
-    height: 52,
+    width: 50,
+    height: 50,
     borderRadius: AppRadius.md,
     borderWidth: 1,
   },
   brandEmblem: {
-    width: 52,
-    height: 52,
+    width: 50,
+    height: 50,
     borderRadius: AppRadius.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1204,44 +1333,51 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: 2,
   },
-  brandName: {
+  brandNameLight: {
     ...AppTypography.h2,
+    color: '#FFFFFF',
   },
-  branchText: {
+  branchTextLight: {
     ...AppTypography.bodySmall,
+    color: 'rgba(255, 255, 255, 0.78)',
     fontWeight: '500',
   },
-  tagline: {
+  taglineLight: {
     ...AppTypography.caption,
+    color: 'rgba(255, 255, 255, 0.56)',
     fontWeight: '400',
-  },
-  heroDivider: {
-    height: 1,
   },
   heroMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: AppSpacing.sm + 2,
+    gap: AppSpacing.xs + 2,
   },
-  metaChip: {
+  heroDarkChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    paddingHorizontal: AppSpacing.sm + 2,
+    paddingVertical: 4,
+    borderRadius: AppRadius.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
   },
-  metaChipText: {
+  heroDarkChipText: {
     ...AppTypography.caption,
+    color: '#FAF7F2',
   },
-  deliveryRibbon: {
+  deliveryRibbonDark: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: AppSpacing.sm,
     paddingHorizontal: AppSpacing.md,
     paddingVertical: AppSpacing.sm,
     borderRadius: AppRadius.md,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
   },
-  deliveryRibbonText: {
+  deliveryRibbonTextDark: {
     ...AppTypography.caption,
+    color: 'rgba(255, 255, 255, 0.84)',
     fontWeight: '500',
     flex: 1,
     minWidth: 0,
@@ -1264,6 +1400,50 @@ const styles = StyleSheet.create({
   },
   offerCardFull: {
     width: '100%',
+  },
+  offerTicket: {
+    width: '100%',
+    borderRadius: AppRadius.lg,
+    borderWidth: 1,
+    flexDirection: 'row',
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  offerAccentStrip: {
+    width: 6,
+  },
+  ticketNotchLeft: {
+    position: 'absolute',
+    left: -7,
+    top: '50%',
+    marginTop: -7,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1,
+    zIndex: 2,
+  },
+  ticketNotchRight: {
+    position: 'absolute',
+    right: -7,
+    top: '50%',
+    marginTop: -7,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1,
+    zIndex: 2,
+  },
+  offerTicketBody: {
+    flex: 1,
+    paddingHorizontal: AppSpacing.lg,
+    paddingVertical: AppSpacing.md,
+    gap: AppSpacing.xs + 2,
+  },
+  offerActionPill: {
+    paddingHorizontal: AppSpacing.sm + 2,
+    paddingVertical: 4,
+    borderRadius: AppRadius.pill,
   },
   offerTop: {
     flexDirection: 'row',
@@ -1346,12 +1526,36 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  featuredPlate: {
-    width: 50,
-    height: 50,
+  featuredPlateOuter: {
+    width: 72,
+    height: 72,
     borderRadius: AppRadius.pill,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  featuredPlate: {
+    width: 48,
+    height: 48,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  featuredPrepOverlay: {
+    position: 'absolute',
+    bottom: AppSpacing.xs + 2,
+    left: AppSpacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: AppRadius.pill,
+    backgroundColor: 'rgba(26, 22, 20, 0.72)',
+  },
+  featuredPrepOverlayText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   featuredBadgeOverlay: {
     position: 'absolute',
@@ -1380,7 +1584,11 @@ const styles = StyleSheet.create({
   featuredName: {
     ...AppTypography.bodySmall,
     fontWeight: '700',
-    minHeight: 36,
+    minHeight: 34,
+  },
+  featuredCustomTag: {
+    fontSize: 10.5,
+    fontWeight: '600',
   },
   featuredPrep: {
     fontSize: 11.5,
@@ -1405,10 +1613,9 @@ const styles = StyleSheet.create({
     textDecorationLine: 'line-through',
   },
   miniAddBtn: {
-    paddingHorizontal: AppSpacing.sm + 3,
-    paddingVertical: 6,
-    borderRadius: AppRadius.sm,
-    borderWidth: 1,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 7,
+    borderRadius: AppRadius.pill,
   },
   miniAddText: {
     fontSize: 12,

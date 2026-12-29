@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
+import { AnimatedProgressBar, BounceOnChange, FadeInView } from '@/components/ui/Motion';
 import { QuantityStepper } from '@/components/ui/QuantityStepper';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -224,20 +225,12 @@ export default function CartScreen() {
             </Text>
           </View>
           {subtotalPaise < settings.free_delivery_above_paise ? (
-            <View style={[styles.progressTrack, { backgroundColor: colors.surface }]}>
-              <View
-                style={[
-                  styles.progressFill,
-                  {
-                    backgroundColor: colors.primary,
-                    width: `${Math.min(
-                      100,
-                      Math.round((subtotalPaise / settings.free_delivery_above_paise) * 100),
-                    )}%`,
-                  },
-                ]}
-              />
-            </View>
+            <AnimatedProgressBar
+              progressPercent={(subtotalPaise / settings.free_delivery_above_paise) * 100}
+              trackColor={colors.surface}
+              fillColor={colors.primary}
+              height={6}
+            />
           ) : null}
         </View>
       ) : null}
@@ -259,7 +252,7 @@ export default function CartScreen() {
       ) : null}
 
       <View style={styles.itemsStack}>
-        {items.map((item) => {
+        {items.map((item, idx) => {
           const lineTotal = calculateCartItemLineTotalPaise(
             item.unitPricePaise,
             item.addonsUnitTotalPaise,
@@ -268,13 +261,13 @@ export default function CartScreen() {
           const unitCombinedPaise = item.unitPricePaise + item.addonsUnitTotalPaise;
 
           return (
-            <View
-              key={item.key}
-              style={[
-                styles.itemCard,
-                AppShadows.xs,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}>
+            <FadeInView key={item.key} delay={Math.min(idx, 5) * 45} offsetY={10}>
+              <View
+                style={[
+                  styles.itemCard,
+                  AppShadows.xs,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}>
               <View style={styles.itemBodyRow}>
                 <Pressable
                   onPress={() =>
@@ -389,11 +382,14 @@ export default function CartScreen() {
                   </Pressable>
                 </View>
 
-                <Text style={[styles.lineTotal, { color: colors.text }]}>
-                  {formatPaise(lineTotal, currency)}
-                </Text>
+                <BounceOnChange triggerKey={lineTotal}>
+                  <Text style={[styles.lineTotal, { color: colors.text }]}>
+                    {formatPaise(lineTotal, currency)}
+                  </Text>
+                </BounceOnChange>
               </View>
             </View>
+            </FadeInView>
           );
         })}
       </View>

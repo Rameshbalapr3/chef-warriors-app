@@ -9,6 +9,7 @@ import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { AppInput, type AppInputRef } from '@/components/ui/AppInput';
+import { FadeInView } from '@/components/ui/Motion';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { LoadingState } from '@/components/ui/StateViews';
 import { StatusPill } from '@/components/ui/StatusPill';
@@ -176,12 +177,13 @@ export default function ProfileScreen() {
       {user ? (
         <>
           {/* Identity Banner Card */}
-          <View
-            style={[
-              styles.identityCard,
-              AppShadows.sm,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
+          <FadeInView offsetY={10}>
+            <View
+              style={[
+                styles.identityCard,
+                AppShadows.sm,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
             <View style={[styles.avatarCircle, { backgroundColor: colors.primarySoft }]}>
               <Text style={[styles.avatarText, { color: colors.primary }]}>{initials || 'CW'}</Text>
             </View>
@@ -199,7 +201,8 @@ export default function ProfileScreen() {
                 ) : null}
               </View>
             </View>
-          </View>
+            </View>
+          </FadeInView>
 
           {/* Active Order Shortcut (from cached orders when present) */}
           {activeOrder ? (

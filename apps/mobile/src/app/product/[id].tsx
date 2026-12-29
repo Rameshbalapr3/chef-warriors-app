@@ -6,6 +6,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 
 import { AppButton } from '@/components/ui/AppButton';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
+import { BounceOnChange, FadeInView } from '@/components/ui/Motion';
 import { QuantityStepper } from '@/components/ui/QuantityStepper';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -297,7 +298,7 @@ export default function ProductDetailScreen() {
           decreaseLabel="Decrease quantity"
           increaseLabel="Increase quantity"
         />
-        <View style={styles.ctaWrap}>
+        <BounceOnChange triggerKey={totalPaise} style={styles.ctaWrap}>
           <AppButton
             size={isCompactPhone ? 'sm' : 'md'}
             title={
@@ -310,7 +311,7 @@ export default function ProductDetailScreen() {
             disabled={!product.is_available}
             onPress={handleSaveToCart}
           />
-        </View>
+        </BounceOnChange>
       </View>
     </View>
   );
@@ -382,12 +383,13 @@ export default function ProductDetailScreen() {
       </View>
 
       {/* Product Info Card */}
-      <View
-        style={[
-          styles.infoCard,
-          AppShadows.xs,
-          { backgroundColor: colors.surface, borderColor: colors.border },
-        ]}>
+      <FadeInView offsetY={10}>
+        <View
+          style={[
+            styles.infoCard,
+            AppShadows.xs,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
         <View style={styles.metaTopRow}>
           <DietaryBadge label={product.dietary_label} showText />
           {product.prep_time_minutes ? (
@@ -417,6 +419,7 @@ export default function ProductDetailScreen() {
           <Text style={[styles.desc, { color: colors.textSecondary }]}>{product.description}</Text>
         ) : null}
       </View>
+      </FadeInView>
 
       {/* Variants */}
       {product.product_variants && product.product_variants.length > 0 ? (

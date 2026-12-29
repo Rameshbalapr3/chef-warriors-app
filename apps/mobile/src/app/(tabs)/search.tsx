@@ -14,6 +14,7 @@ import {
 
 import { BottomFloatingCartBar } from '@/components/ui/BottomFloatingBar';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
+import { FadeInView } from '@/components/ui/Motion';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { MenuCardSkeleton } from '@/components/ui/Skeleton';
 import { EmptyState, ErrorState } from '@/components/ui/StateViews';
@@ -426,24 +427,26 @@ export default function MenuSearchScreen() {
             tintColor={colors.primary}
           />
         }
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const cartEntry = simpleCartItemByProductId.get(item.id);
           return (
-            <ProductCard
-              product={item}
-              currency={currency}
-              style={gridColumns > 1 ? styles.gridCardItem : undefined}
-              inCartQuantity={cartEntry?.quantity ?? 0}
-              totalCartQuantity={totalCartQtyByProductId.get(item.id) ?? 0}
-              onQuickAdd={() => handleQuickAddOrOpen(item)}
-              onIncrement={
-                cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity + 1) : undefined
-              }
-              onDecrement={
-                cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity - 1) : undefined
-              }
-              onPress={() => router.push({ pathname: '/product/[id]', params: { id: item.id } })}
-            />
+            <FadeInView delay={Math.min(index, 6) * 35} offsetY={10}>
+              <ProductCard
+                product={item}
+                currency={currency}
+                style={gridColumns > 1 ? styles.gridCardItem : undefined}
+                inCartQuantity={cartEntry?.quantity ?? 0}
+                totalCartQuantity={totalCartQtyByProductId.get(item.id) ?? 0}
+                onQuickAdd={() => handleQuickAddOrOpen(item)}
+                onIncrement={
+                  cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity + 1) : undefined
+                }
+                onDecrement={
+                  cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity - 1) : undefined
+                }
+                onPress={() => router.push({ pathname: '/product/[id]', params: { id: item.id } })}
+              />
+            </FadeInView>
           );
         }}
         ItemSeparatorComponent={() => <View style={{ height: AppSpacing.md }} />}

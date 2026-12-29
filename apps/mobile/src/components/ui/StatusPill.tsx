@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { PulseBeacon } from '@/components/ui/Motion';
 import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
@@ -12,6 +13,7 @@ interface StatusPillProps {
   tone?: StatusTone;
   icon?: keyof typeof Ionicons.glyphMap;
   showDot?: boolean;
+  pulse?: boolean;
 }
 
 export function StatusPill({
@@ -19,6 +21,7 @@ export function StatusPill({
   tone = 'neutral',
   icon,
   showDot = false,
+  pulse = true,
 }: StatusPillProps) {
   const { colors } = useAppTheme();
 
@@ -32,7 +35,7 @@ export function StatusPill({
 
   return (
     <View style={[styles.pill, { backgroundColor: palette.bg }]}>
-      {showDot ? <View style={[styles.dot, { backgroundColor: palette.text }]} /> : null}
+      {showDot ? <PulseBeacon color={palette.text} size={7} active={pulse} /> : null}
       {icon ? <Ionicons name={icon} size={13} color={palette.text} /> : null}
       <Text style={[styles.text, { color: palette.text }]}>{label}</Text>
     </View>

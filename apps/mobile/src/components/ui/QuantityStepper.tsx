@@ -2,6 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { BounceOnChange } from '@/components/ui/Motion';
+import { triggerTapHaptic } from '@/lib/haptics';
 import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { useResponsive } from '@/theme/useResponsive';
@@ -51,7 +53,10 @@ export function QuantityStepper({
         },
       ]}>
       <Pressable
-        onPress={onDecrement}
+        onPress={() => {
+          triggerTapHaptic('light');
+          onDecrement();
+        }}
         hitSlop={6}
         accessibilityRole="button"
         accessibilityLabel={decreaseLabel}
@@ -64,15 +69,20 @@ export function QuantityStepper({
         ]}>
         <Ionicons name="remove" size={isSmall ? 15 : 18} color={iconColor} />
       </Pressable>
-      <Text
-        style={[
-          isSmall ? styles.qtySmall : styles.qty,
-          { color: textColor, minWidth: isSmall ? 18 : 24 },
-        ]}>
-        {quantity}
-      </Text>
+      <BounceOnChange triggerKey={quantity}>
+        <Text
+          style={[
+            isSmall ? styles.qtySmall : styles.qty,
+            { color: textColor, minWidth: isSmall ? 18 : 24 },
+          ]}>
+          {quantity}
+        </Text>
+      </BounceOnChange>
       <Pressable
-        onPress={onIncrement}
+        onPress={() => {
+          triggerTapHaptic('light');
+          onIncrement();
+        }}
         disabled={quantity >= maxQuantity}
         hitSlop={6}
         accessibilityRole="button"

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Animated, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { useReducedMotion } from '@/components/ui/Motion';
 import { AppRadius, AppSpacing } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 
@@ -18,9 +19,14 @@ export function SkeletonBox({
   style,
 }: SkeletonBoxProps) {
   const { colors } = useAppTheme();
-  const [opacity] = useState(() => new Animated.Value(0.55));
+  const reducedMotion = useReducedMotion();
+  const [opacity] = useState(() => new Animated.Value(reducedMotion ? 0.8 : 0.55));
 
   useEffect(() => {
+    if (reducedMotion) {
+      opacity.setValue(0.8);
+      return;
+    }
     const anim = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, {
@@ -37,7 +43,7 @@ export function SkeletonBox({
     );
     anim.start();
     return () => anim.stop();
-  }, [opacity]);
+  }, [opacity, reducedMotion]);
 
   return (
     <Animated.View

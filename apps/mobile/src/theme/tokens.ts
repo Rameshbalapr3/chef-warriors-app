@@ -212,3 +212,14 @@ export const AppShadows: Record<'none' | 'xs' | 'sm' | 'md' | 'floating', ViewSt
     } as ViewStyle,
   }) as ViewStyle,
 };
+
+export const AppMotion = {
+  fast: 150,
+  normal: 260,
+  slow: 420,
+  stagger: 50,
+  spring: {
+    tension: 220,
+    friction: 18,
+  },
+} as const;

@@ -4,7 +4,10 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
+import { BounceOnChange } from '@/components/ui/Motion';
 import { QuantityStepper } from '@/components/ui/QuantityStepper';
+import { getDishVisualTheme } from '@/features/menu/dishVisuals';
+import { triggerTapHaptic } from '@/lib/haptics';
 import { formatPaise } from '@/lib/money';
 import { productRequiresCustomization } from '@/services/menuService';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
@@ -35,8 +38,9 @@ export function ProductCard({
   onDecrement,
   style,
 }: ProductCardProps) {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { isCompactPhone, productMediaWidth, productMediaHeight } = useResponsive();
+  const dishTheme = getDishVisualTheme(product);
   const hasOffer =
     product.offer_price_paise !== null && product.offer_price_paise < product.price_paise;
   const displayPrice = hasOffer ? product.offer_price_paise! : product.price_paise;
@@ -49,6 +53,8 @@ export function ProductCard({
   const showStepper =
     product.is_available && !requiresCustomization && inCartQuantity > 0 && onIncrement && onDecrement;
 
+  const hasItemInCart = product.is_available && (inCartQuantity > 0 || customCartCount > 0);
+
   return (
     <View
       style={[
@@ -56,7 +62,7 @@ export function ProductCard({
         AppShadows.xs,
         {
           backgroundColor: colors.surface,
-          borderColor: colors.border,
+          borderColor: hasItemInCart ? colors.primaryBorder : colors.border,
           padding: isCompactPhone ? AppSpacing.sm + 2 : AppSpacing.md,
           gap: isCompactPhone ? AppSpacing.sm + 2 : AppSpacing.md,
           opacity: product.is_available ? 1 : 0.72,
@@ -154,16 +160,25 @@ export function ProductCard({
             <View
               style={[
                 styles.imagePlaceholder,
-                { backgroundColor: colors.surfaceTint, borderColor: colors.border },
+                {
+                  backgroundColor: isDark ? dishTheme.bgDark : dishTheme.bgLight,
+                  borderColor: colors.border,
+                },
               ]}>
-              <View style={[styles.plateCircle, { backgroundColor: colors.primarySoft }]}>
-                <Ionicons name="restaurant" size={isCompactPhone ? 20 : 24} color={colors.primary} />
+              <View style={[styles.plateRing, { backgroundColor: dishTheme.ringColor }]}>
+                <View style={[styles.plateCircle, AppShadows.xs, { backgroundColor: colors.surface }]}>
+                  <Ionicons
+                    name={dishTheme.icon}
+                    size={isCompactPhone ? 18 : 22}
+                    color={dishTheme.accent}
+                  />
+                </View>
               </View>
             </View>
           )}
         </Pressable>
 
-        <View style={styles.ctaSlot}>
+        <BounceOnChange triggerKey={showStepper ? 'stepper' : 'add'} style={styles.ctaSlot}>
           {showStepper ? (
             <QuantityStepper
               size="sm"
@@ -176,7 +191,14 @@ export function ProductCard({
             />
           ) : (
             <Pressable
-              onPress={product.is_available ? (onQuickAdd ?? onPress) : onPress}
+              onPress={() => {
+                triggerTapHaptic('light');
+                if (product.is_available) {
+                  (onQuickAdd ?? onPress)();
+                } else {
+                  onPress();
+                }
+              }}
               accessibilityRole="button"
               accessibilityLabel={
                 product.is_available ? `Add ${product.name}` : `${product.name} sold out`
@@ -189,6 +211,7 @@ export function ProductCard({
                   backgroundColor: product.is_available ? colors.surface : colors.surfaceMuted,
                   borderColor: product.is_available ? colors.primary : colors.border,
                   opacity: pressed ? 0.8 : 1,
+                  transform: [{ scale: pressed ? 0.95 : 1 }],
                 },
               ]}>
               <Text
@@ -200,7 +223,7 @@ export function ProductCard({
               </Text>
             </Pressable>
           )}
-        </View>
+        </BounceOnChange>
 
         {product.is_available && requiresCustomization ? (
           <Text style={[styles.customNote, { color: colors.textMuted }]}>Customisable</Text>
@@ -306,6 +329,13 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: AppRadius.md,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  plateRing: {
+    width: 64,
+    height: 64,
+    borderRadius: AppRadius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },

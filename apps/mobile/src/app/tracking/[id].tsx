@@ -5,6 +5,7 @@ import React, { useCallback } from 'react';
 import { RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
+import { AnimatedProgressBar, FadeInView, PulseBeacon } from '@/components/ui/Motion';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { StatusPill } from '@/components/ui/StatusPill';
@@ -105,6 +106,9 @@ export default function TrackingScreen() {
   const { stages, terminalEvent } = buildOrderTimeline(order, history);
   const statusMeta = ORDER_STATUS_META[order.status];
   const lastUpdatedAt = driverLocation?.recorded_at ?? order.updated_at;
+  const completedStagesCount = stages.filter((s) => s.completed).length;
+  const trackingProgressPercent =
+    stages.length > 0 ? Math.round((completedStagesCount / stages.length) * 100) : 0;
 
   const addressParts = [
     order.address_snapshot.address_line.replace(/\n+/g, ', '),
@@ -142,47 +146,57 @@ export default function TrackingScreen() {
       />
 
       {/* Current Status Card */}
-      <View
-        style={[
-          styles.card,
-          AppShadows.sm,
-          {
-            backgroundColor: terminalEvent ? colors.dangerSoft : colors.surface,
-            borderColor: terminalEvent ? colors.danger : colors.border,
-          },
-        ]}>
-        <View style={styles.statusTopRow}>
-          <Text style={[styles.orderNum, { color: colors.textMuted }]}>{order.order_number}</Text>
-          <StatusPill label={statusMeta.label} tone={statusMeta.tone} showDot={!terminalEvent} />
-        </View>
-        <Text
+      <FadeInView offsetY={10}>
+        <View
           style={[
-            styles.statusHeadline,
-            { color: terminalEvent ? colors.danger : colors.text },
+            styles.card,
+            AppShadows.sm,
+            {
+              backgroundColor: terminalEvent ? colors.dangerSoft : colors.surface,
+              borderColor: terminalEvent ? colors.danger : colors.border,
+            },
           ]}>
-          {statusMeta.label}
-        </Text>
-        <Text style={[styles.updatedText, { color: colors.textSecondary }]}>
-          Last updated: {new Date(lastUpdatedAt).toLocaleString()}
-        </Text>
-        {terminalEvent?.reason ? (
-          <Text style={[styles.reasonText, { color: colors.danger }]}>
-            Reason: {terminalEvent.reason}
-          </Text>
-        ) : null}
-        {!driverLocation && !terminalEvent && order.status !== 'delivered' ? (
-          <View
-            style={[
-              styles.honestBanner,
-              { backgroundColor: colors.surfaceTint, borderColor: colors.border },
-            ]}>
-            <Ionicons name="information-circle-outline" size={18} color={colors.primary} />
-            <Text style={[styles.honestText, { color: colors.textSecondary }]}>
-              {DRIVER_WAITING_MESSAGE}
-            </Text>
+          <View style={styles.statusTopRow}>
+            <Text style={[styles.orderNum, { color: colors.textMuted }]}>{order.order_number}</Text>
+            <StatusPill label={statusMeta.label} tone={statusMeta.tone} showDot={!terminalEvent} />
           </View>
-        ) : null}
-      </View>
+          <Text
+            style={[
+              styles.statusHeadline,
+              { color: terminalEvent ? colors.danger : colors.text },
+            ]}>
+            {statusMeta.label}
+          </Text>
+          {!terminalEvent ? (
+            <AnimatedProgressBar
+              progressPercent={trackingProgressPercent}
+              trackColor={colors.surfaceMuted}
+              fillColor={order.status === 'delivered' ? colors.success : colors.primary}
+              height={6}
+            />
+          ) : null}
+          <Text style={[styles.updatedText, { color: colors.textSecondary }]}>
+            Last updated: {new Date(lastUpdatedAt).toLocaleString()}
+          </Text>
+          {terminalEvent?.reason ? (
+            <Text style={[styles.reasonText, { color: colors.danger }]}>
+              Reason: {terminalEvent.reason}
+            </Text>
+          ) : null}
+          {!driverLocation && !terminalEvent && order.status !== 'delivered' ? (
+            <View
+              style={[
+                styles.honestBanner,
+                { backgroundColor: colors.surfaceTint, borderColor: colors.border },
+              ]}>
+              <Ionicons name="information-circle-outline" size={18} color={colors.primary} />
+              <Text style={[styles.honestText, { color: colors.textSecondary }]}>
+                {DRIVER_WAITING_MESSAGE}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </FadeInView>
 
       {/* Live 6-Stage Order Timeline */}
       <View
@@ -217,17 +231,13 @@ export default function TrackingScreen() {
                         borderColor: nodeColor,
                       },
                     ]}>
-                    <Ionicons
-                      name={
-                        stage.completed
-                          ? 'checkmark'
-                          : stage.isCurrent
-                            ? 'ellipse'
-                            : 'ellipse-outline'
-                      }
-                      size={stage.completed ? 14 : 10}
-                      color={nodeColor}
-                    />
+                    {stage.completed ? (
+                      <Ionicons name="checkmark" size={14} color={nodeColor} />
+                    ) : stage.isCurrent ? (
+                      <PulseBeacon color={nodeColor} size={8} />
+                    ) : (
+                      <Ionicons name="ellipse-outline" size={10} color={nodeColor} />
+                    )}
                   </View>
                   {!isLast ? (
                     <View style={[styles.timelineConnector, { backgroundColor: lineColor }]} />
