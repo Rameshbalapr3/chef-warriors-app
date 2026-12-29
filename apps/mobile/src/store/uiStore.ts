@@ -11,6 +11,7 @@ export type NotificationPermissionCache =
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 interface UiState {
+  hasHydrated: boolean;
   hasCompletedOnboarding: boolean;
   selectedAddressId: string | null;
   appliedCouponCode: string | null;
@@ -19,6 +20,7 @@ interface UiState {
   lastRegisteredPushToken: string | null;
   lastRegisteredPushUserId: string | null;
   lastNotificationPermission: NotificationPermissionCache | null;
+  setHasHydrated: (hydrated: boolean) => void;
   setHasCompletedOnboarding: (done: boolean) => void;
   setSelectedAddressId: (addressId: string | null) => void;
   setAppliedCouponCode: (code: string | null) => void;
@@ -35,6 +37,7 @@ interface UiState {
 export const useUiStore = create<UiState>()(
   persist(
     (set) => ({
+      hasHydrated: false,
       hasCompletedOnboarding: false,
       selectedAddressId: null,
       appliedCouponCode: null,
@@ -43,6 +46,7 @@ export const useUiStore = create<UiState>()(
       lastRegisteredPushToken: null,
       lastRegisteredPushUserId: null,
       lastNotificationPermission: null,
+      setHasHydrated: (hasHydrated) => set({ hasHydrated }),
       setHasCompletedOnboarding: (done) => set({ hasCompletedOnboarding: done }),
       setSelectedAddressId: (addressId) => set({ selectedAddressId: addressId }),
       setAppliedCouponCode: (code) => set({ appliedCouponCode: code }),
@@ -60,6 +64,21 @@ export const useUiStore = create<UiState>()(
     {
       name: 'chef-warriors-ui-v1',
       storage: createJSONStorage(() => AsyncStorage),
+      partialize: (state) => ({
+        hasCompletedOnboarding: state.hasCompletedOnboarding,
+        selectedAddressId: state.selectedAddressId,
+        appliedCouponCode: state.appliedCouponCode,
+        orderNotificationsEnabled: state.orderNotificationsEnabled,
+        themePreference: state.themePreference,
+        lastRegisteredPushToken: state.lastRegisteredPushToken,
+        lastRegisteredPushUserId: state.lastRegisteredPushUserId,
+        lastNotificationPermission: state.lastNotificationPermission,
+      }),
+      onRehydrateStorage: () => () => {
+        void Promise.resolve().then(() => {
+          useUiStore.getState().setHasHydrated(true);
+        });
+      },
     },
   ),
 );
