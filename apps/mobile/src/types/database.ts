@@ -1,4 +1,8 @@
-export type UserRole = 'customer' | 'driver' | 'admin';
+export type UserRole = 'customer' | 'driver' | 'admin' | 'kitchen_staff';
+
+export function isStaffUserRole(role: UserRole | null | undefined): role is 'admin' | 'kitchen_staff' {
+  return role === 'admin' || role === 'kitchen_staff';
+}
 export type DietaryLabel = 'veg' | 'non_veg' | 'egg' | 'vegan';
 export type DiscountType = 'percentage' | 'flat_paise';
 export type PaymentMethod = 'cod' | 'razorpay';

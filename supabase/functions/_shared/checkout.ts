@@ -61,7 +61,11 @@ export const UUID_REGEX =
 
 // Minimal structural Supabase client contract so checkout logic is testable across Deno & Jest
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type ServiceDbClient = { from: (table: string) => any };
+export type ServiceDbClient = {
+  from: (table: string) => any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  rpc?: (fn: string, args?: Record<string, unknown>) => any;
+};
 
 interface ProductDbRow {
   id: string;
@@ -314,6 +318,7 @@ export async function validateCheckoutServerSide(
   // 4. Address & delivery eligibility validation (strictly customer-owned)
   let addressSnapshot: Record<string, unknown> | null = null;
   let deliveryFeeOverridePaise: number | null = null;
+  let deliveryZoneName: string | null = null;
   if (input.address_id) {
     const { data: address, error: addrErr } = await serviceClient
       .from('addresses')
@@ -338,6 +343,7 @@ export async function validateCheckoutServerSide(
       throw new CheckoutValidationError(deliveryCheck.code, deliveryCheck.message);
     }
     deliveryFeeOverridePaise = deliveryCheck.deliveryFeePaise;
+    deliveryZoneName = deliveryCheck.zoneName;
 
     addressSnapshot = {
       id: address.id,
@@ -430,6 +436,7 @@ export async function validateCheckoutServerSide(
     settings,
     items: validatedItems,
     addressSnapshot,
+    deliveryZoneName,
     appliedCoupon,
     couponMessage,
     totals,

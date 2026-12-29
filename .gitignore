@@ -7,6 +7,7 @@ Thumbs.db
 # Environment & Secrets
 .env
 .env.local
+.env.staging
 .env.*.local
 
 # Node, Next & Expo

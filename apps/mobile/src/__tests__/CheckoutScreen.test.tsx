@@ -6,7 +6,6 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import CheckoutScreen from '@/app/checkout';
 import * as addressService from '@/services/addressService';
-import * as checkoutService from '@/services/checkoutService';
 import * as orderService from '@/services/orderService';
 import { useCartStore } from '@/store/cartStore';
 import { useUiStore } from '@/store/uiStore';
@@ -143,7 +142,7 @@ describe('CheckoutScreen', () => {
     });
 
     jest.spyOn(addressService, 'fetchAddresses').mockResolvedValue(mockAddresses);
-    jest.spyOn(checkoutService, 'fetchCheckoutReviewPreview').mockResolvedValue({
+    jest.spyOn(orderService, 'validateCheckout').mockResolvedValue({
       valid: true,
       currency: 'INR',
       coupon: null,
@@ -160,28 +159,28 @@ describe('CheckoutScreen', () => {
         cod_max_order_paise: 200000,
         online_payment_enabled: true,
       },
-      source: 'supabase_preview',
-      eligibility: {
-        restaurantOpen: true,
-        restaurantStatusLabel: 'Open now',
-        deliveryEligible: true,
-        deliveryEligibilityMessage: 'Delivery available to PIN 400001.',
-        meetsMinimumOrder: true,
-        minimumOrderMessage: null,
+      restaurant: {
+        name: 'Chef Warriors (Dev)',
+        tax_inclusive: false,
+        delivery_enabled: true,
+        estimated_prep_minutes: 20,
+        estimated_delivery_minutes: 35,
+        delivery_zone_name: 'Fort Core',
       },
-      unavailableProductNames: [],
     });
   });
 
   it('displays items, address, price breakdown, navigation links, and requires review confirmation before placing COD order', async () => {
     const view = await renderCheckout();
 
-    await waitFor(() => expect(view.getByText('Final Payable Amount')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('Final Payable Amount')).toBeTruthy(), {
+      timeout: 4000,
+    });
 
     expect(view.getByText('2 × Herb Grilled Paneer Bowl')).toBeTruthy();
     expect(view.getByText('Variant: Regular')).toBeTruthy();
     expect(view.getByText('Add-ons: Garlic Dip')).toBeTruthy();
-    expect(view.getByText('Delivery available to PIN 400001.')).toBeTruthy();
+    expect(view.getByText('Delivery available to Fort Core (PIN 400001).')).toBeTruthy();
     expect(view.getByText('FREE')).toBeTruthy();
     expect(view.getByText('₹585.90')).toBeTruthy();
 
@@ -207,6 +206,143 @@ describe('CheckoutScreen', () => {
 
     await fireEvent.press(view.getByLabelText('Remove coupon'));
     await waitFor(() => expect(useUiStore.getState().appliedCouponCode).toBeNull());
+  });
+
+  it('validates private promo codes via validate-checkout Edge Function and handles invalid coupon errors cleanly', async () => {
+    const validateSpy = jest.spyOn(orderService, 'validateCheckout').mockImplementation(
+      async ({ couponCode }) => {
+        if (couponCode === 'VIPPRIVATE20') {
+          return {
+            valid: true,
+            currency: 'INR',
+            coupon: {
+              id: 'c-priv',
+              code: 'VIPPRIVATE20',
+              title: 'VIP Private 20% Off',
+              message: 'VIPPRIVATE20 applied',
+            },
+            totals: {
+              subtotal_paise: 54800,
+              discount_paise: 10960,
+              delivery_fee_paise: 3000,
+              packaging_fee_paise: 1000,
+              tax_paise: 2242,
+              total_paise: 50082,
+            },
+            payment_options: {
+              cod_enabled: true,
+              cod_max_order_paise: 200000,
+              online_payment_enabled: false,
+            },
+            restaurant: {
+              name: 'Chef Warriors (Dev)',
+              tax_inclusive: false,
+              delivery_enabled: true,
+              estimated_prep_minutes: 20,
+              estimated_delivery_minutes: 35,
+              delivery_zone_name: 'Fort Core',
+            },
+          };
+        }
+        if (couponCode === 'BADCODE') {
+          throw new orderService.CheckoutFunctionError(
+            'INVALID_COUPON',
+            'Invalid promo code.',
+            400,
+            false,
+          );
+        }
+        return {
+          valid: true,
+          currency: 'INR',
+          coupon: null,
+          totals: {
+            subtotal_paise: 54800,
+            discount_paise: 0,
+            delivery_fee_paise: 0,
+            packaging_fee_paise: 1000,
+            tax_paise: 2790,
+            total_paise: 58590,
+          },
+          payment_options: {
+            cod_enabled: true,
+            cod_max_order_paise: 200000,
+            online_payment_enabled: false,
+          },
+        };
+      },
+    );
+
+    const view = await renderCheckout();
+    await waitFor(() => expect(view.getByText('₹585.90')).toBeTruthy());
+
+    await fireEvent.changeText(view.getByPlaceholderText('Enter promo code'), 'vipprivate20');
+    await fireEvent.press(view.getByLabelText('Apply'));
+
+    await waitFor(() => expect(view.getByText('VIPPRIVATE20 applied')).toBeTruthy());
+    expect(view.getByText('-₹109.60')).toBeTruthy();
+    expect(view.getByText('₹500.82')).toBeTruthy();
+    expect(validateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ couponCode: 'VIPPRIVATE20' }),
+    );
+
+    // Invalid promo code surfaces server error cleanly and disables placing order
+    await fireEvent.changeText(view.getByPlaceholderText('Enter promo code'), 'badcode');
+    await fireEvent.press(view.getByLabelText('Update'));
+
+    await waitFor(() => expect(view.getByText('Invalid promo code.')).toBeTruthy());
+    await fireEvent.press(view.getByLabelText('Confirm order review'));
+    expect(view.getByLabelText('Place COD Order').props.accessibilityState.disabled).toBe(true);
+
+    // Removing invalid coupon restores valid breakdown
+    await fireEvent.press(view.getByLabelText('Remove coupon'));
+    await waitFor(() => expect(view.getByText('₹585.90')).toBeTruthy());
+  });
+
+  it('handles validation network failures with Retry and keeps cart intact', async () => {
+    const validateSpy = jest
+      .spyOn(orderService, 'validateCheckout')
+      .mockRejectedValueOnce(
+        new orderService.CheckoutFunctionError(
+          'NETWORK_ERROR',
+          'Unable to reach server for checkout validation. Check your connection and try again.',
+          0,
+          true,
+        ),
+      )
+      .mockResolvedValueOnce({
+        valid: true,
+        currency: 'INR',
+        coupon: null,
+        totals: {
+          subtotal_paise: 54800,
+          discount_paise: 0,
+          delivery_fee_paise: 0,
+          packaging_fee_paise: 1000,
+          tax_paise: 2790,
+          total_paise: 58590,
+        },
+        payment_options: {
+          cod_enabled: true,
+          cod_max_order_paise: 200000,
+          online_payment_enabled: false,
+        },
+      });
+
+    const view = await renderCheckout();
+    await waitFor(() =>
+      expect(
+        view.getByText(
+          'Unable to reach server for checkout validation. Check your connection and try again.',
+        ),
+      ).toBeTruthy(),
+    );
+    expect(useCartStore.getState().items).toHaveLength(1);
+    expect(view.getByLabelText('Place COD Order').props.accessibilityState.disabled).toBe(true);
+
+    await fireEvent.press(view.getByLabelText('Retry Validation'));
+    await waitFor(() => expect(view.getByText('₹585.90')).toBeTruthy());
+    expect(validateSpy).toHaveBeenCalledTimes(2);
   });
 
   it('places COD order, clears cart only on success, and navigates to Order Confirmation', async () => {

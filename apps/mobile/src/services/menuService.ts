@@ -36,7 +36,8 @@ export async function fetchActiveProducts(params?: {
       `
       id, category_id, name, slug, description, images, price_paise, offer_price_paise,
       dietary_label, is_featured, is_available, is_active, prep_time_minutes, sort_order,
-      product_variants(id, product_id, name, price_paise, price_delta_paise, is_default, is_active, sort_order)
+      product_variants(id, product_id, name, price_paise, price_delta_paise, is_default, is_active, sort_order),
+      product_addon_groups(id, product_id, name, description, min_select, max_select, is_required, is_active, sort_order)
     `,
     )
     .eq('is_active', true)
@@ -63,7 +64,27 @@ export async function fetchActiveProducts(params?: {
     product_variants: (product.product_variants ?? [])
       .filter((v) => v.is_active)
       .sort((a, b) => a.sort_order - b.sort_order),
+    product_addon_groups: (product.product_addon_groups ?? [])
+      .filter((g) => g.is_active)
+      .sort((a, b) => a.sort_order - b.sort_order),
   }));
+}
+
+export function productHasRequiredAddons(
+  product: Pick<Product, 'product_addon_groups'>,
+): boolean {
+  return (product.product_addon_groups ?? []).some(
+    (group) =>
+      group.is_active !== false && (Boolean(group.is_required) || group.min_select >= 1),
+  );
+}
+
+export function productRequiresCustomization(
+  product: Pick<Product, 'product_variants' | 'product_addon_groups'>,
+): boolean {
+  const hasActiveVariants =
+    (product.product_variants?.filter((v) => v.is_active !== false).length ?? 0) > 0;
+  return hasActiveVariants || productHasRequiredAddons(product);
 }
 
 export async function fetchProductDetail(productId: string): Promise<Product | null> {

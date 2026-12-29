@@ -1,8 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
+import * as Linking from 'expo-linking';
 import { useLocalSearchParams } from 'expo-router';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { AppButton } from '@/components/ui/AppButton';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
@@ -15,12 +17,17 @@ export default function LegalDocumentScreen() {
 
   const isPrivacy = doc === 'privacy';
   const title = isPrivacy ? 'Privacy Policy' : 'Terms & Refund Policy';
+  const privacyUrl = settings?.privacy_policy_url ?? null;
+  const termsUrl = settings?.terms_url ?? null;
+  const refundText = settings?.refund_policy_text ?? null;
+
   const body = isPrivacy
-    ? settings?.privacy_policy_url
-      ? `Privacy Policy URL: ${settings.privacy_policy_url}`
+    ? privacyUrl
+      ? `Privacy Policy URL: ${privacyUrl}`
       : 'Privacy Policy placeholder. Final legal copy must be approved and linked in OPEN_DECISIONS.md before production release.'
-    : settings?.refund_policy_text ||
-      'Terms & Refund Policy placeholder. Final legal copy must be approved in OPEN_DECISIONS.md before production release.';
+    : refundText || termsUrl
+      ? refundText || `Terms & Conditions URL: ${termsUrl}`
+      : 'Terms & Refund Policy placeholder. Final legal copy must be approved in OPEN_DECISIONS.md before production release.';
 
   return (
     <ScreenContainer scrollable edges={['left', 'right', 'bottom']}>
@@ -39,7 +46,30 @@ export default function LegalDocumentScreen() {
         </View>
         <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
         <Text style={[styles.body, { color: colors.textSecondary }]}>{body}</Text>
+        {!isPrivacy && refundText && termsUrl ? (
+          <Text style={[styles.body, { color: colors.textSecondary }]}>
+            Terms &amp; Conditions URL: {termsUrl}
+          </Text>
+        ) : null}
       </View>
+
+      {isPrivacy && privacyUrl ? (
+        <AppButton
+          title="Open Privacy Policy"
+          leftIcon="open-outline"
+          variant="outline"
+          onPress={() => void Linking.openURL(privacyUrl)}
+        />
+      ) : null}
+
+      {!isPrivacy && termsUrl ? (
+        <AppButton
+          title="Open Terms & Conditions"
+          leftIcon="open-outline"
+          variant="outline"
+          onPress={() => void Linking.openURL(termsUrl)}
+        />
+      ) : null}
     </ScreenContainer>
   );
 }

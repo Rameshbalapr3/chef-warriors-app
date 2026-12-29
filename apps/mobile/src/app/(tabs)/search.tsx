@@ -24,6 +24,7 @@ import {
   useRestaurantSettingsQuery,
 } from '@/features/menu/hooks';
 import { getEffectiveProductPricePaise } from '@/lib/money';
+import { productRequiresCustomization } from '@/services/menuService';
 import { selectCartCount, selectCartSubtotalPaise, useCartStore } from '@/store/cartStore';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -78,7 +79,7 @@ export default function MenuSearchScreen() {
   }, [cartItems]);
 
   const handleQuickAddOrOpen = (product: Product) => {
-    if (!product.is_available || (product.product_variants?.length ?? 0) > 0) {
+    if (!product.is_available || productRequiresCustomization(product)) {
       router.push({ pathname: '/product/[id]', params: { id: product.id } });
       return;
     }

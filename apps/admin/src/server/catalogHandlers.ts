@@ -35,6 +35,26 @@ function errRes(code: string, message: string, status = 400): HandlerResult {
   return { status, body: { error: { code, message } } };
 }
 
+async function parseJsonObject(
+  req: Request,
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; res: HandlerResult }> {
+  try {
+    const raw = (await req.json()) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, res: errRes('INVALID_JSON', 'Request body must be a JSON object.', 400) };
+    }
+    return { ok: true, data: raw as Record<string, unknown> };
+  } catch {
+    return { ok: false, res: errRes('INVALID_JSON', 'Request body must be valid JSON.', 400) };
+  }
+}
+
+function getDbErrorCode(error: unknown): string | null {
+  if (!error || typeof error !== 'object' || !('code' in error)) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : null;
+}
+
 function ensureServiceDb(auth: {
   serviceClient: AdminDbClient | null;
 }): AdminDbClient | HandlerResult {
@@ -94,8 +114,14 @@ export async function handleListCatalog(
       .order('sort_order', { ascending: true }),
   ]);
 
-  if (catRes.error) return errRes('CATALOG_LOAD_FAILED', catRes.error.message, 500);
-  if (prodRes.error) return errRes('CATALOG_LOAD_FAILED', prodRes.error.message, 500);
+  if (catRes.error) {
+    console.error('Categories load failed:', catRes.error);
+    return errRes('CATALOG_LOAD_FAILED', 'Unable to load menu categories.', 500);
+  }
+  if (prodRes.error) {
+    console.error('Products load failed:', prodRes.error);
+    return errRes('CATALOG_LOAD_FAILED', 'Unable to load menu products.', 500);
+  }
 
   return {
     status: 200,
@@ -117,21 +143,22 @@ export async function handleCreateProduct(
   if ('status' in dbOrErr) return dbOrErr;
   const db = dbOrErr;
 
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return errRes('INVALID_JSON', 'Request body must be valid JSON.');
-  }
+  const parsedJson = await parseJsonObject(req);
+  if (!parsedJson.ok) return parsedJson.res;
+  const body = parsedJson.data;
 
   const parsed = validateProductInput(body);
   if (!parsed.ok) return errRes('VALIDATION_ERROR', parsed.message, 400);
 
-  const { data: cat } = await db
+  const { data: cat, error: catErr } = await db
     .from('categories')
     .select('id')
     .eq('id', parsed.data.category_id)
     .maybeSingle();
+  if (catErr) {
+    console.error('Category lookup error during product create:', catErr);
+    return errRes('CATALOG_LOOKUP_FAILED', 'Unable to verify selected category.', 500);
+  }
   if (!cat) {
     return errRes('CATEGORY_NOT_FOUND', 'Selected category does not exist.', 404);
   }
@@ -149,8 +176,11 @@ export async function handleCreateProduct(
     .single();
 
   if (error) {
-    const code = (error as { code?: string }).code === '23505' ? 'DUPLICATE_SLUG' : 'PRODUCT_CREATE_FAILED';
-    return errRes(code, error.message || 'Unable to create product.', code === 'DUPLICATE_SLUG' ? 409 : 500);
+    if (getDbErrorCode(error) === '23505') {
+      return errRes('DUPLICATE_SLUG', 'A dish with this slug already exists.', 409);
+    }
+    console.error('Product create failed:', error);
+    return errRes('PRODUCT_CREATE_FAILED', 'Unable to create product.', 500);
   }
 
   return { status: 201, body: { product: created } };
@@ -169,19 +199,20 @@ export async function handleUpdateProduct(
   if ('status' in dbOrErr) return dbOrErr;
   const db = dbOrErr;
 
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return errRes('INVALID_JSON', 'Request body must be valid JSON.');
-  }
+  const parsedJson = await parseJsonObject(req);
+  if (!parsedJson.ok) return parsedJson.res;
+  const body = parsedJson.data;
 
   const { data: existing, error: findErr } = await db
     .from('products')
     .select('*')
     .eq('id', productId)
     .maybeSingle();
-  if (findErr || !existing) {
+  if (findErr) {
+    console.error('Product lookup failed:', findErr);
+    return errRes('PRODUCT_LOOKUP_FAILED', 'Unable to verify product.', 500);
+  }
+  if (!existing) {
     return errRes('PRODUCT_NOT_FOUND', 'Product not found.', 404);
   }
 
@@ -208,6 +239,21 @@ export async function handleUpdateProduct(
   const parsed = validateProductInput(merged);
   if (!parsed.ok) return errRes('VALIDATION_ERROR', parsed.message, 400);
 
+  if (parsed.data.category_id !== existing.category_id) {
+    const { data: cat, error: catErr } = await db
+      .from('categories')
+      .select('id')
+      .eq('id', parsed.data.category_id)
+      .maybeSingle();
+    if (catErr) {
+      console.error('Category lookup error during product update:', catErr);
+      return errRes('CATALOG_LOOKUP_FAILED', 'Unable to verify selected category.', 500);
+    }
+    if (!cat) {
+      return errRes('CATEGORY_NOT_FOUND', 'Selected category does not exist.', 404);
+    }
+  }
+
   const { data: updated, error: updateErr } = await db
     .from('products')
     .update(parsed.data)
@@ -222,7 +268,11 @@ export async function handleUpdateProduct(
     .single();
 
   if (updateErr) {
-    return errRes('PRODUCT_UPDATE_FAILED', updateErr.message || 'Unable to update product.', 500);
+    if (getDbErrorCode(updateErr) === '23505') {
+      return errRes('DUPLICATE_SLUG', 'Another dish with this slug already exists.', 409);
+    }
+    console.error('Product update failed:', updateErr);
+    return errRes('PRODUCT_UPDATE_FAILED', 'Unable to update product.', 500);
   }
 
   // Clean up replaced/removed product images in Storage so no orphans remain
@@ -247,18 +297,23 @@ export async function handleDeleteProduct(
   if ('status' in dbOrErr) return dbOrErr;
   const db = dbOrErr;
 
-  const { data: existing } = await db
+  const { data: existing, error: findErr } = await db
     .from('products')
     .select('id, images')
     .eq('id', productId)
     .maybeSingle();
+  if (findErr) {
+    console.error('Product lookup failed on delete:', findErr);
+    return errRes('PRODUCT_LOOKUP_FAILED', 'Unable to verify product.', 500);
+  }
   if (!existing) {
     return errRes('PRODUCT_NOT_FOUND', 'Product not found.', 404);
   }
 
   const { error } = await db.from('products').delete().eq('id', productId);
   if (error) {
-    return errRes('PRODUCT_DELETE_FAILED', error.message || 'Unable to delete product.', 500);
+    console.error('Product delete failed:', error);
+    return errRes('PRODUCT_DELETE_FAILED', 'Unable to delete product.', 500);
   }
 
   const oldImages = Array.isArray(existing.images) ? (existing.images as string[]) : [];
@@ -285,7 +340,10 @@ export async function handleCategoriesMutation(
       .from('categories')
       .select('*')
       .order('sort_order', { ascending: true });
-    if (error) return errRes('CATEGORY_LOAD_FAILED', error.message, 500);
+    if (error) {
+      console.error('Categories list failed:', error);
+      return errRes('CATEGORY_LOAD_FAILED', 'Unable to load categories.', 500);
+    }
     return { status: 200, body: { categories: data ?? [] } };
   }
 
@@ -298,10 +356,14 @@ export async function handleCategoriesMutation(
     const id = url.searchParams.get('id') ?? '';
     if (!UUID_REGEX.test(id)) return errRes('INVALID_ID', 'Valid category UUID is required.');
 
-    const { data: dependentProducts } = await writeDb
+    const { data: dependentProducts, error: depErr } = await writeDb
       .from('products')
       .select('id')
       .eq('category_id', id);
+    if (depErr) {
+      console.error('Category dependency check failed:', depErr);
+      return errRes('CATEGORY_CHECK_FAILED', 'Unable to check category usage.', 500);
+    }
 
     if (Array.isArray(dependentProducts) && dependentProducts.length > 0) {
       return errRes(
@@ -311,26 +373,34 @@ export async function handleCategoriesMutation(
       );
     }
 
-    const { data: existingCat } = await writeDb
+    const { data: existingCat, error: findErr } = await writeDb
       .from('categories')
       .select('id, image_url')
       .eq('id', id)
       .maybeSingle();
+    if (findErr) {
+      console.error('Category lookup failed on delete:', findErr);
+      return errRes('CATEGORY_LOOKUP_FAILED', 'Unable to verify category.', 500);
+    }
     if (!existingCat) return errRes('CATEGORY_NOT_FOUND', 'Category not found.', 404);
 
     const { error } = await writeDb.from('categories').delete().eq('id', id);
-    if (error) return errRes('CATEGORY_DELETE_FAILED', error.message, 500);
+    if (error) {
+      console.error('Category delete failed:', error);
+      return errRes('CATEGORY_DELETE_FAILED', 'Unable to delete category.', 500);
+    }
 
     await removeStorageUrlsBestEffort(writeDb, [existingCat.image_url]);
     return { status: 200, body: { deleted: true, id } };
   }
 
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return errRes('INVALID_JSON', 'Request body must be valid JSON.');
+  if (req.method !== 'POST' && req.method !== 'PATCH') {
+    return errRes('METHOD_NOT_ALLOWED', 'Unsupported HTTP method.', 405);
   }
+
+  const parsedJson = await parseJsonObject(req);
+  if (!parsedJson.ok) return parsedJson.res;
+  const body = parsedJson.data;
 
   if (req.method === 'POST') {
     const parsed = validateCategoryInput(body);
@@ -341,7 +411,11 @@ export async function handleCategoriesMutation(
       .select('*')
       .single();
     if (error) {
-      return errRes('CATEGORY_CREATE_FAILED', error.message || 'Unable to create category.', 400);
+      if (getDbErrorCode(error) === '23505') {
+        return errRes('DUPLICATE_SLUG', 'A category with this slug already exists.', 409);
+      }
+      console.error('Category create failed:', error);
+      return errRes('CATEGORY_CREATE_FAILED', 'Unable to create category.', 500);
     }
     return { status: 201, body: { category: data } };
   }
@@ -350,11 +424,15 @@ export async function handleCategoriesMutation(
     const id = typeof body.id === 'string' ? body.id : '';
     if (!UUID_REGEX.test(id)) return errRes('INVALID_ID', 'Valid category UUID is required.');
 
-    const { data: existing } = await writeDb
+    const { data: existing, error: findErr } = await writeDb
       .from('categories')
       .select('*')
       .eq('id', id)
       .maybeSingle();
+    if (findErr) {
+      console.error('Category lookup failed on update:', findErr);
+      return errRes('CATEGORY_LOOKUP_FAILED', 'Unable to verify category.', 500);
+    }
     if (!existing) return errRes('CATEGORY_NOT_FOUND', 'Category not found.', 404);
 
     const parsed = validateCategoryInput({
@@ -373,7 +451,13 @@ export async function handleCategoriesMutation(
       .eq('id', id)
       .select('*')
       .single();
-    if (error) return errRes('CATEGORY_UPDATE_FAILED', error.message, 500);
+    if (error) {
+      if (getDbErrorCode(error) === '23505') {
+        return errRes('DUPLICATE_SLUG', 'Another category with this slug already exists.', 409);
+      }
+      console.error('Category update failed:', error);
+      return errRes('CATEGORY_UPDATE_FAILED', 'Unable to update category.', 500);
+    }
 
     if (existing.image_url && existing.image_url !== parsed.data.image_url) {
       await removeStorageUrlsBestEffort(writeDb, [existing.image_url]);
@@ -403,27 +487,58 @@ export async function handleVariantsMutation(
     const url = new URL(req.url);
     const id = url.searchParams.get('id') ?? '';
     if (!UUID_REGEX.test(id)) return errRes('INVALID_ID', 'Valid variant UUID is required.');
+
+    const { data: existing, error: findErr } = await db
+      .from('product_variants')
+      .select('id')
+      .eq('id', id)
+      .maybeSingle();
+    if (findErr) {
+      console.error('Variant lookup failed on delete:', findErr);
+      return errRes('VARIANT_LOOKUP_FAILED', 'Unable to verify variant.', 500);
+    }
+    if (!existing) return errRes('VARIANT_NOT_FOUND', 'Variant not found.', 404);
+
     const { error } = await db.from('product_variants').delete().eq('id', id);
-    if (error) return errRes('VARIANT_DELETE_FAILED', error.message, 500);
+    if (error) {
+      console.error('Variant delete failed:', error);
+      return errRes('VARIANT_DELETE_FAILED', 'Unable to delete variant.', 500);
+    }
     return { status: 200, body: { deleted: true, id } };
   }
 
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return errRes('INVALID_JSON', 'Request body must be valid JSON.');
+  if (req.method !== 'POST' && req.method !== 'PATCH') {
+    return errRes('METHOD_NOT_ALLOWED', 'Unsupported HTTP method.', 405);
   }
+
+  const parsedJson = await parseJsonObject(req);
+  if (!parsedJson.ok) return parsedJson.res;
+  const body = parsedJson.data;
 
   if (req.method === 'POST') {
     const parsed = validateVariantInput(body);
     if (!parsed.ok) return errRes('VALIDATION_ERROR', parsed.message, 400);
 
+    const { data: prod, error: prodErr } = await db
+      .from('products')
+      .select('id')
+      .eq('id', parsed.data.product_id)
+      .maybeSingle();
+    if (prodErr) {
+      console.error('Product lookup failed during variant create:', prodErr);
+      return errRes('PRODUCT_LOOKUP_FAILED', 'Unable to verify parent product.', 500);
+    }
+    if (!prod) return errRes('PRODUCT_NOT_FOUND', 'Parent product does not exist.', 404);
+
     if (parsed.data.is_default) {
-      await db
+      const { error: resetErr } = await db
         .from('product_variants')
         .update({ is_default: false })
         .eq('product_id', parsed.data.product_id);
+      if (resetErr) {
+        console.error('Variant default reset failed:', resetErr);
+        return errRes('VARIANT_CREATE_FAILED', 'Unable to update default variant.', 500);
+      }
     }
 
     const { data, error } = await db
@@ -431,7 +546,10 @@ export async function handleVariantsMutation(
       .insert(parsed.data)
       .select('*')
       .single();
-    if (error) return errRes('VARIANT_CREATE_FAILED', error.message, 500);
+    if (error) {
+      console.error('Variant create failed:', error);
+      return errRes('VARIANT_CREATE_FAILED', 'Unable to create variant.', 500);
+    }
     return { status: 201, body: { variant: data } };
   }
 
@@ -439,11 +557,15 @@ export async function handleVariantsMutation(
     const id = typeof body.id === 'string' ? body.id : '';
     if (!UUID_REGEX.test(id)) return errRes('INVALID_ID', 'Valid variant UUID is required.');
 
-    const { data: existing } = await db
+    const { data: existing, error: findErr } = await db
       .from('product_variants')
       .select('*')
       .eq('id', id)
       .maybeSingle();
+    if (findErr) {
+      console.error('Variant lookup failed on update:', findErr);
+      return errRes('VARIANT_LOOKUP_FAILED', 'Unable to verify variant.', 500);
+    }
     if (!existing) return errRes('VARIANT_NOT_FOUND', 'Variant not found.', 404);
 
     const parsed = validateVariantInput({
@@ -459,10 +581,14 @@ export async function handleVariantsMutation(
     if (!parsed.ok) return errRes('VALIDATION_ERROR', parsed.message, 400);
 
     if (parsed.data.is_default) {
-      await db
+      const { error: resetErr } = await db
         .from('product_variants')
         .update({ is_default: false })
         .eq('product_id', existing.product_id);
+      if (resetErr) {
+        console.error('Variant default reset failed:', resetErr);
+        return errRes('VARIANT_UPDATE_FAILED', 'Unable to update default variant.', 500);
+      }
     }
 
     const { data, error } = await db
@@ -471,7 +597,10 @@ export async function handleVariantsMutation(
       .eq('id', id)
       .select('*')
       .single();
-    if (error) return errRes('VARIANT_UPDATE_FAILED', error.message, 500);
+    if (error) {
+      console.error('Variant update failed:', error);
+      return errRes('VARIANT_UPDATE_FAILED', 'Unable to update variant.', 500);
+    }
     return { status: 200, body: { variant: data } };
   }
 
@@ -500,17 +629,38 @@ export async function handleAddonsMutation(
     if (!UUID_REGEX.test(id)) return errRes('INVALID_ID', 'Valid UUID is required.');
 
     const table = entity === 'group' ? 'product_addon_groups' : 'addons';
+    const { data: existing, error: findErr } = await db
+      .from(table)
+      .select('id')
+      .eq('id', id)
+      .maybeSingle();
+    if (findErr) {
+      console.error('Addon/group lookup failed on delete:', findErr);
+      return errRes('ADDON_LOOKUP_FAILED', 'Unable to verify record.', 500);
+    }
+    if (!existing) {
+      return errRes(
+        entity === 'group' ? 'GROUP_NOT_FOUND' : 'ADDON_NOT_FOUND',
+        entity === 'group' ? 'Add-on group not found.' : 'Add-on not found.',
+        404,
+      );
+    }
+
     const { error } = await db.from(table).delete().eq('id', id);
-    if (error) return errRes('ADDON_DELETE_FAILED', error.message, 500);
+    if (error) {
+      console.error('Addon/group delete failed:', error);
+      return errRes('ADDON_DELETE_FAILED', 'Unable to delete record.', 500);
+    }
     return { status: 200, body: { deleted: true, id, entity } };
   }
 
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return errRes('INVALID_JSON', 'Request body must be valid JSON.');
+  if (req.method !== 'POST' && req.method !== 'PATCH') {
+    return errRes('METHOD_NOT_ALLOWED', 'Unsupported HTTP method.', 405);
   }
+
+  const parsedJson = await parseJsonObject(req);
+  if (!parsedJson.ok) return parsedJson.res;
+  const body = parsedJson.data;
 
   const entity = body.entity === 'group' ? 'group' : 'addon';
 
@@ -518,23 +668,42 @@ export async function handleAddonsMutation(
     if (req.method === 'POST') {
       const parsed = validateAddonGroupInput(body);
       if (!parsed.ok) return errRes('VALIDATION_ERROR', parsed.message, 400);
+
+      const { data: prod, error: prodErr } = await db
+        .from('products')
+        .select('id')
+        .eq('id', parsed.data.product_id)
+        .maybeSingle();
+      if (prodErr) {
+        console.error('Product lookup failed during addon group create:', prodErr);
+        return errRes('PRODUCT_LOOKUP_FAILED', 'Unable to verify parent product.', 500);
+      }
+      if (!prod) return errRes('PRODUCT_NOT_FOUND', 'Parent product does not exist.', 404);
+
       const { data, error } = await db
         .from('product_addon_groups')
         .insert(parsed.data)
         .select('*, addons(*)')
         .single();
-      if (error) return errRes('ADDON_GROUP_CREATE_FAILED', error.message, 500);
+      if (error) {
+        console.error('Addon group create failed:', error);
+        return errRes('ADDON_GROUP_CREATE_FAILED', 'Unable to create add-on group.', 500);
+      }
       return { status: 201, body: { group: data } };
     }
 
     if (req.method === 'PATCH') {
       const id = typeof body.id === 'string' ? body.id : '';
       if (!UUID_REGEX.test(id)) return errRes('INVALID_ID', 'Valid group UUID is required.');
-      const { data: existing } = await db
+      const { data: existing, error: findErr } = await db
         .from('product_addon_groups')
         .select('*')
         .eq('id', id)
         .maybeSingle();
+      if (findErr) {
+        console.error('Addon group lookup failed:', findErr);
+        return errRes('ADDON_GROUP_LOOKUP_FAILED', 'Unable to verify add-on group.', 500);
+      }
       if (!existing) return errRes('GROUP_NOT_FOUND', 'Add-on group not found.', 404);
 
       const parsed = validateAddonGroupInput({
@@ -555,30 +724,52 @@ export async function handleAddonsMutation(
         .eq('id', id)
         .select('*, addons(*)')
         .single();
-      if (error) return errRes('ADDON_GROUP_UPDATE_FAILED', error.message, 500);
+      if (error) {
+        console.error('Addon group update failed:', error);
+        return errRes('ADDON_GROUP_UPDATE_FAILED', 'Unable to update add-on group.', 500);
+      }
       return { status: 200, body: { group: data } };
     }
   } else {
     if (req.method === 'POST') {
       const parsed = validateAddonInput(body);
       if (!parsed.ok) return errRes('VALIDATION_ERROR', parsed.message, 400);
+
+      const { data: grp, error: grpErr } = await db
+        .from('product_addon_groups')
+        .select('id')
+        .eq('id', parsed.data.addon_group_id)
+        .maybeSingle();
+      if (grpErr) {
+        console.error('Addon group lookup failed during addon create:', grpErr);
+        return errRes('ADDON_GROUP_LOOKUP_FAILED', 'Unable to verify add-on group.', 500);
+      }
+      if (!grp) return errRes('GROUP_NOT_FOUND', 'Parent add-on group does not exist.', 404);
+
       const { data, error } = await db
         .from('addons')
         .insert(parsed.data)
         .select('*')
         .single();
-      if (error) return errRes('ADDON_CREATE_FAILED', error.message, 500);
+      if (error) {
+        console.error('Addon create failed:', error);
+        return errRes('ADDON_CREATE_FAILED', 'Unable to create add-on.', 500);
+      }
       return { status: 201, body: { addon: data } };
     }
 
     if (req.method === 'PATCH') {
       const id = typeof body.id === 'string' ? body.id : '';
       if (!UUID_REGEX.test(id)) return errRes('INVALID_ID', 'Valid add-on UUID is required.');
-      const { data: existing } = await db
+      const { data: existing, error: findErr } = await db
         .from('addons')
         .select('*')
         .eq('id', id)
         .maybeSingle();
+      if (findErr) {
+        console.error('Addon lookup failed:', findErr);
+        return errRes('ADDON_LOOKUP_FAILED', 'Unable to verify add-on.', 500);
+      }
       if (!existing) return errRes('ADDON_NOT_FOUND', 'Add-on not found.', 404);
 
       const parsed = validateAddonInput({
@@ -593,13 +784,29 @@ export async function handleAddonsMutation(
       });
       if (!parsed.ok) return errRes('VALIDATION_ERROR', parsed.message, 400);
 
+      if (parsed.data.addon_group_id !== existing.addon_group_id) {
+        const { data: grp, error: grpErr } = await db
+          .from('product_addon_groups')
+          .select('id')
+          .eq('id', parsed.data.addon_group_id)
+          .maybeSingle();
+        if (grpErr) {
+          console.error('Addon group lookup failed during addon update:', grpErr);
+          return errRes('ADDON_GROUP_LOOKUP_FAILED', 'Unable to verify add-on group.', 500);
+        }
+        if (!grp) return errRes('GROUP_NOT_FOUND', 'Parent add-on group does not exist.', 404);
+      }
+
       const { data, error } = await db
         .from('addons')
         .update(parsed.data)
         .eq('id', id)
         .select('*')
         .single();
-      if (error) return errRes('ADDON_UPDATE_FAILED', error.message, 500);
+      if (error) {
+        console.error('Addon update failed:', error);
+        return errRes('ADDON_UPDATE_FAILED', 'Unable to update add-on.', 500);
+      }
       return { status: 200, body: { addon: data } };
     }
   }
@@ -625,20 +832,24 @@ export async function handleCouponsMutation(
       .from('coupons')
       .select('*')
       .order('created_at', { ascending: false });
-    if (error) return errRes('COUPONS_LOAD_FAILED', error.message, 500);
+    if (error) {
+      console.error('Coupons load failed:', error);
+      return errRes('COUPONS_LOAD_FAILED', 'Unable to load coupons.', 500);
+    }
     return { status: 200, body: { coupons: data ?? [] } };
+  }
+
+  if (req.method !== 'POST' && req.method !== 'PATCH') {
+    return errRes('METHOD_NOT_ALLOWED', 'Unsupported HTTP method.', 405);
   }
 
   const dbOrErr = ensureServiceDb(auth);
   if ('status' in dbOrErr) return dbOrErr;
   const db = dbOrErr;
 
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return errRes('INVALID_JSON', 'Request body must be valid JSON.');
-  }
+  const parsedJson = await parseJsonObject(req);
+  if (!parsedJson.ok) return parsedJson.res;
+  const body = parsedJson.data;
 
   if (req.method === 'POST') {
     const parsed = validateCouponInput(body);
@@ -649,11 +860,12 @@ export async function handleCouponsMutation(
       .select('*')
       .single();
     if (error) {
-      const isDup = (error as { code?: string }).code === '23505';
+      const isDup = getDbErrorCode(error) === '23505';
+      if (!isDup) console.error('Coupon create failed:', error);
       return errRes(
         isDup ? 'DUPLICATE_COUPON' : 'COUPON_CREATE_FAILED',
-        error.message || 'Unable to create coupon.',
-        isDup ? 409 : 400,
+        isDup ? 'A coupon with this code already exists.' : 'Unable to create coupon.',
+        isDup ? 409 : 500,
       );
     }
     return { status: 201, body: { coupon: data } };
@@ -662,11 +874,15 @@ export async function handleCouponsMutation(
   if (req.method === 'PATCH') {
     const id = typeof body.id === 'string' ? body.id : '';
     if (!UUID_REGEX.test(id)) return errRes('INVALID_ID', 'Valid coupon UUID is required.');
-    const { data: existing } = await db
+    const { data: existing, error: findErr } = await db
       .from('coupons')
       .select('*')
       .eq('id', id)
       .maybeSingle();
+    if (findErr) {
+      console.error('Coupon lookup failed:', findErr);
+      return errRes('COUPON_LOOKUP_FAILED', 'Unable to verify coupon.', 500);
+    }
     if (!existing) return errRes('COUPON_NOT_FOUND', 'Coupon not found.', 404);
 
     const parsed = validateCouponInput({
@@ -700,7 +916,15 @@ export async function handleCouponsMutation(
       .eq('id', id)
       .select('*')
       .single();
-    if (error) return errRes('COUPON_UPDATE_FAILED', error.message, 500);
+    if (error) {
+      const isDup = getDbErrorCode(error) === '23505';
+      if (!isDup) console.error('Coupon update failed:', error);
+      return errRes(
+        isDup ? 'DUPLICATE_COUPON' : 'COUPON_UPDATE_FAILED',
+        isDup ? 'Another coupon with this code already exists.' : 'Unable to update coupon.',
+        isDup ? 409 : 500,
+      );
+    }
     return { status: 200, body: { coupon: data } };
   }
 

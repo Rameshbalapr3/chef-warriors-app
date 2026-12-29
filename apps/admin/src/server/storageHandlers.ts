@@ -79,12 +79,13 @@ export async function handleMenuImageUpload(
   });
 
   if (uploadErr) {
+    console.error('Menu image upload failed:', uploadErr);
     return {
       status: 500,
       body: {
         error: {
           code: 'UPLOAD_FAILED',
-          message: uploadErr.message || 'Unable to upload image to Storage.',
+          message: 'Unable to upload image to Storage.',
         },
       },
     };

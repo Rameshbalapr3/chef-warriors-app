@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } fro
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
 import { QuantityStepper } from '@/components/ui/QuantityStepper';
 import { formatPaise } from '@/lib/money';
+import { productRequiresCustomization } from '@/services/menuService';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { useResponsive } from '@/theme/useResponsive';
@@ -41,9 +42,9 @@ export function ProductCard({
     ? Math.round(((product.price_paise - product.offer_price_paise!) / product.price_paise) * 100)
     : 0;
   const imageUri = product.images?.[0];
-  const hasVariants = (product.product_variants?.length ?? 0) > 0;
+  const requiresCustomization = productRequiresCustomization(product);
   const showStepper =
-    product.is_available && !hasVariants && inCartQuantity > 0 && onIncrement && onDecrement;
+    product.is_available && !requiresCustomization && inCartQuantity > 0 && onIncrement && onDecrement;
 
   return (
     <View
@@ -184,13 +185,13 @@ export function ProductCard({
                   styles.addBtnText,
                   { color: product.is_available ? colors.primary : colors.textMuted },
                 ]}>
-                {product.is_available ? (hasVariants ? 'ADD +' : '+ ADD') : 'Sold out'}
+                {product.is_available ? (requiresCustomization ? 'ADD +' : '+ ADD') : 'Sold out'}
               </Text>
             </Pressable>
           )}
         </View>
 
-        {product.is_available && hasVariants ? (
+        {product.is_available && requiresCustomization ? (
           <Text style={[styles.customNote, { color: colors.textMuted }]}>Customisable</Text>
         ) : null}
       </View>

@@ -162,6 +162,24 @@ describe('Restaurant Settings, Opening Hours, Delivery Zones & Pricing Rules', (
       }),
     };
 
+    const badWhatsapp = validateRestaurantSettingsUpdate({
+      ...baseSettings,
+      support_whatsapp: 'abc',
+    });
+    expect(badWhatsapp.ok).toBe(false);
+
+    const badPrivacyUrl = validateRestaurantSettingsUpdate({
+      ...baseSettings,
+      privacy_policy_url: 'javascript:alert(1)',
+    });
+    expect(badPrivacyUrl.ok).toBe(false);
+
+    const badTermsUrl = validateRestaurantSettingsUpdate({
+      ...baseSettings,
+      terms_url: 'not-a-url',
+    });
+    expect(badTermsUrl.ok).toBe(false);
+
     const res = await handleUpdateRestaurantSettings(
       new Request('https://admin.local/api/settings', {
         method: 'PATCH',
@@ -172,6 +190,10 @@ describe('Restaurant Settings, Opening Hours, Delivery Zones & Pricing Rules', (
           tax_rate_bps: 1200,
           packaging_fee_paise: 1500,
           cod_enabled: false,
+          support_whatsapp: '+919876543210',
+          privacy_policy_url: 'https://chefwarriors.example/privacy',
+          terms_url: 'https://chefwarriors.example/terms',
+          refund_policy_text: 'Full refund for unaccepted cancellations.',
         }),
       }),
       adminDeps,
@@ -182,6 +204,10 @@ describe('Restaurant Settings, Opening Hours, Delivery Zones & Pricing Rules', (
     expect(db.getRow().tax_rate_bps).toBe(1200);
     expect(db.getRow().packaging_fee_paise).toBe(1500);
     expect(db.getRow().cod_enabled).toBe(false);
+    expect(db.getRow().support_whatsapp).toBe('+919876543210');
+    expect(db.getRow().privacy_policy_url).toBe('https://chefwarriors.example/privacy');
+    expect(db.getRow().terms_url).toBe('https://chefwarriors.example/terms');
+    expect(db.getRow().refund_policy_text).toBe('Full refund for unaccepted cancellations.');
     // online_payment_enabled remains false until Razorpay phase
     expect(db.getRow().online_payment_enabled).toBe(false);
   });

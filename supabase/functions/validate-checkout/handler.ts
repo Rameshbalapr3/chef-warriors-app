@@ -70,6 +70,14 @@ export async function handleValidateCheckoutRequest(
         cod_max_order_paise: result.settings.cod_max_order_paise,
         online_payment_enabled: result.settings.online_payment_enabled,
       },
+      restaurant: {
+        name: result.settings.name,
+        tax_inclusive: result.settings.tax_inclusive,
+        delivery_enabled: result.settings.delivery_enabled !== false,
+        estimated_prep_minutes: result.settings.estimated_prep_minutes ?? 20,
+        estimated_delivery_minutes: result.settings.estimated_delivery_minutes ?? 35,
+        delivery_zone_name: result.deliveryZoneName,
+      },
     });
   } catch (err) {
     if (deps.isAuthError(err)) {

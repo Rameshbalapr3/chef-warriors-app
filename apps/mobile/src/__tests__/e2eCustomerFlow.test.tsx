@@ -6,7 +6,6 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import CheckoutScreen from '@/app/checkout';
 import * as addressService from '@/services/addressService';
-import * as checkoutService from '@/services/checkoutService';
 import * as orderService from '@/services/orderService';
 import { useCartStore } from '@/store/cartStore';
 import { useUiStore } from '@/store/uiStore';
@@ -100,7 +99,7 @@ describe('Customer E2E Checkout Flow Integration', () => {
     });
 
     // 1. Simulate COD max cap exceeded first
-    const reviewSpy = jest.spyOn(checkoutService, 'fetchCheckoutReviewPreview');
+    const reviewSpy = jest.spyOn(orderService, 'validateCheckout');
     reviewSpy.mockResolvedValue({
       valid: true,
       currency: 'INR',
@@ -118,21 +117,20 @@ describe('Customer E2E Checkout Flow Integration', () => {
         cod_max_order_paise: 50000,
         online_payment_enabled: false,
       },
-      source: 'supabase_preview',
-      eligibility: {
-        restaurantOpen: true,
-        restaurantStatusLabel: 'Open now',
-        deliveryEligible: true,
-        deliveryEligibilityMessage: 'Delivers to 400001',
-        meetsMinimumOrder: true,
-        minimumOrderMessage: null,
+      restaurant: {
+        name: 'Chef Warriors (Dev)',
+        tax_inclusive: false,
+        delivery_enabled: true,
+        estimated_prep_minutes: 20,
+        estimated_delivery_minutes: 35,
+        delivery_zone_name: 'Fort Core',
       },
-      unavailableProductNames: [],
     });
 
     const firstRender = await renderWithProviders(<CheckoutScreen />);
-    await waitFor(() =>
-      expect(firstRender.getByText(/Cash on Delivery is available up to/i)).toBeTruthy(),
+    await waitFor(
+      () => expect(firstRender.getByText(/Cash on Delivery is available up to/i)).toBeTruthy(),
+      { timeout: 4000 },
     );
     await firstRender.unmount();
 
@@ -154,16 +152,14 @@ describe('Customer E2E Checkout Flow Integration', () => {
         cod_max_order_paise: 200000,
         online_payment_enabled: false,
       },
-      source: 'supabase_preview',
-      eligibility: {
-        restaurantOpen: true,
-        restaurantStatusLabel: 'Open now',
-        deliveryEligible: true,
-        deliveryEligibilityMessage: 'Delivers to 400001',
-        meetsMinimumOrder: true,
-        minimumOrderMessage: null,
+      restaurant: {
+        name: 'Chef Warriors (Dev)',
+        tax_inclusive: false,
+        delivery_enabled: true,
+        estimated_prep_minutes: 20,
+        estimated_delivery_minutes: 35,
+        delivery_zone_name: 'Fort Core',
       },
-      unavailableProductNames: [],
     });
 
     const createOrderSpy = jest

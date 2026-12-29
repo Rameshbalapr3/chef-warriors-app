@@ -89,6 +89,9 @@ const sampleSettings: AdminRestaurantSettings = {
   support_phone: '+91-0000000000',
   support_whatsapp: null,
   support_email: 'support@example.invalid',
+  privacy_policy_url: null,
+  terms_url: null,
+  refund_policy_text: null,
 };
 
 describe('Admin Restaurant Settings Page', () => {
@@ -127,6 +130,18 @@ describe('Admin Restaurant Settings Page', () => {
     fireEvent.change(screen.getByLabelText('Restaurant Name'), {
       target: { value: 'Chef Warriors Kitchen' },
     });
+    fireEvent.change(screen.getByLabelText('WhatsApp Support'), {
+      target: { value: '+919876543210' },
+    });
+    fireEvent.change(screen.getByLabelText('Privacy Policy URL'), {
+      target: { value: 'https://chefwarriors.example/privacy' },
+    });
+    fireEvent.change(screen.getByLabelText('Terms & Conditions URL'), {
+      target: { value: 'https://chefwarriors.example/terms' },
+    });
+    fireEvent.change(screen.getByLabelText(/Refund & Cancellation Policy/i), {
+      target: { value: 'Refunds processed within 5 business days.' },
+    });
     expect(screen.getByText('Unsaved Changes')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
@@ -135,6 +150,10 @@ describe('Admin Restaurant Settings Page', () => {
       expect(settingsService.saveAdminRestaurantSettings).toHaveBeenCalledWith(
         expect.objectContaining({
           name: 'Chef Warriors Kitchen',
+          support_whatsapp: '+919876543210',
+          privacy_policy_url: 'https://chefwarriors.example/privacy',
+          terms_url: 'https://chefwarriors.example/terms',
+          refund_policy_text: 'Refunds processed within 5 business days.',
           online_payment_enabled: false,
         }),
       ),

@@ -2,6 +2,7 @@ import {
   handleCreateOrderRequest,
   type CreateOrderDependencies,
 } from '../../../../supabase/functions/create-order/handler.ts';
+import { handleValidateCheckoutRequest } from '../../../../supabase/functions/validate-checkout/handler.ts';
 import type { ServiceDbClient } from '../../../../supabase/functions/_shared/checkout.ts';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -20,6 +21,7 @@ interface MockDatabase {
   products: Record<string, unknown>[];
   addresses: Record<string, unknown>[];
   coupons: Record<string, unknown>[];
+  coupon_redemptions: Record<string, unknown>[];
   orders: Record<string, unknown>[];
   order_items: Record<string, unknown>[];
   order_status_history: Record<string, unknown>[];
@@ -165,6 +167,7 @@ function createInitialDb(): MockDatabase {
         is_active: true,
       },
     ],
+    coupon_redemptions: [],
     orders: [],
     order_items: [],
     order_status_history: [],
@@ -227,8 +230,25 @@ function createMockServiceClient(db: MockDatabase): ServiceDbClient {
         }
 
         if (action === 'delete') {
+          const removedIds = new Set(
+            applyFilters(tableRows).map((row) => String(row.id)),
+          );
           const toKeep = tableRows.filter((row) => !filters.every((fn) => fn(row)));
           db[table] = toKeep as MockDatabase[typeof table];
+          if (table === 'orders' && removedIds.size > 0) {
+            db.order_items = db.order_items.filter(
+              (oi) => !removedIds.has(String(oi.order_id)),
+            );
+            db.order_status_history = db.order_status_history.filter(
+              (h) => !removedIds.has(String(h.order_id)),
+            );
+            db.payments = db.payments.filter(
+              (p) => !removedIds.has(String(p.order_id)),
+            );
+            db.coupon_redemptions = db.coupon_redemptions.filter(
+              (cr) => !removedIds.has(String(cr.order_id)),
+            );
+          }
           return { data: null, error: null };
         }
 
@@ -308,6 +328,96 @@ function createMockServiceClient(db: MockDatabase): ServiceDbClient {
       };
 
       return builder;
+    },
+    async rpc(fn: string, args: Record<string, unknown> = {}) {
+      if (fn !== 'redeem_coupon_for_order') {
+        return { data: null, error: { message: `Unexpected RPC: ${fn}` } };
+      }
+
+      const couponId = String(args.p_coupon_id ?? '');
+      const userId = String(args.p_user_id ?? '');
+      const orderId = String(args.p_order_id ?? '');
+
+      const coupon = db.coupons.find((c) => c.id === couponId);
+      if (!coupon) {
+        return {
+          data: [{ redeemed: false, code: 'INVALID_COUPON', message: 'Promo code no longer exists.' }],
+          error: null,
+        };
+      }
+      if (coupon.is_active === false) {
+        return {
+          data: [{ redeemed: false, code: 'COUPON_NOT_APPLICABLE', message: 'This promo code is no longer active.' }],
+          error: null,
+        };
+      }
+      const now = Date.now();
+      if (
+        now < new Date(String(coupon.valid_from)).getTime() ||
+        now > new Date(String(coupon.valid_until)).getTime()
+      ) {
+        return {
+          data: [{ redeemed: false, code: 'COUPON_NOT_APPLICABLE', message: 'This promo code has expired.' }],
+          error: null,
+        };
+      }
+      const maxTotal =
+        coupon.max_total_uses === null || coupon.max_total_uses === undefined
+          ? null
+          : Number(coupon.max_total_uses);
+      const currentUses = Number(coupon.current_uses ?? 0);
+      if (maxTotal !== null && currentUses >= maxTotal) {
+        return {
+          data: [{ redeemed: false, code: 'COUPON_LIMIT_REACHED', message: 'This promo code has reached its usage limit.', new_uses: currentUses }],
+          error: null,
+        };
+      }
+
+      const order = db.orders.find(
+        (o) => o.id === orderId && o.user_id === userId && o.coupon_id === couponId,
+      );
+      if (!order) {
+        return {
+          data: [{ redeemed: false, code: 'ORDER_NOT_FOUND', message: 'Associated order not found.' }],
+          error: null,
+        };
+      }
+
+      const existingRedemption = db.coupon_redemptions.find((cr) => cr.order_id === orderId);
+      if (existingRedemption) {
+        return {
+          data: [{ redeemed: true, code: 'REDEEMED', message: 'Promo code already redeemed.', new_uses: currentUses }],
+          error: null,
+        };
+      }
+
+      const priorUserUses = db.coupon_redemptions.filter((cr) => {
+        if (cr.user_id !== userId || cr.coupon_id !== couponId || cr.order_id === orderId) {
+          return false;
+        }
+        const linkedOrder = db.orders.find((o) => o.id === cr.order_id);
+        return (
+          linkedOrder &&
+          !['cancelled', 'rejected', 'payment_failed'].includes(String(linkedOrder.status))
+        );
+      }).length;
+      if (priorUserUses >= Number(coupon.max_uses_per_user ?? 1)) {
+        return {
+          data: [{ redeemed: false, code: 'USER_COUPON_LIMIT_REACHED', message: 'You have already used this promo code the maximum allowed times.', new_uses: currentUses }],
+          error: null,
+        };
+      }
+
+      db.coupon_redemptions.push({
+        order_id: orderId,
+        coupon_id: couponId,
+        user_id: userId,
+      });
+      coupon.current_uses = currentUses + 1;
+      return {
+        data: [{ redeemed: true, code: 'REDEEMED', message: 'Promo code redeemed.', new_uses: coupon.current_uses }],
+        error: null,
+      };
     },
   };
 }
@@ -582,5 +692,240 @@ describe('create-order Edge Function handler', () => {
     expect(res.status).toBe(400);
     expect((await res.json()).error.code).toBe('PAYMENT_METHOD_UNAVAILABLE');
     expect(db.orders).toHaveLength(0);
+  });
+
+  it('enforces max_total_uses atomically across concurrent checkout requests and rolls back overflow orders', async () => {
+    const db = createInitialDb();
+    db.coupons[0].max_total_uses = 2;
+    db.coupons[0].max_uses_per_user = 1;
+
+    // Create 5 distinct users and addresses sharing the limited coupon
+    const userIds = Array.from({ length: 5 }, (_, idx) =>
+      `11111111-1111-4111-8111-11111111110${idx + 1}`,
+    );
+    const addrIds = Array.from({ length: 5 }, (_, idx) =>
+      `33333333-3333-4333-8333-33333333330${idx + 1}`,
+    );
+    userIds.forEach((uid, idx) => {
+      db.addresses.push({
+        id: addrIds[idx],
+        user_id: uid,
+        label: 'Home',
+        recipient_name: `Customer ${idx + 1}`,
+        phone: `+91980000000${idx}`,
+        address_line: 'Flat 1',
+        landmark: null,
+        locality: 'Fort',
+        city: 'Mumbai',
+        state: 'Maharashtra',
+        postal_code: '400001',
+        delivery_instructions: null,
+        latitude: null,
+        longitude: null,
+      });
+    });
+
+    const client = createMockServiceClient(db);
+    const responses = await Promise.all(
+      userIds.map((uid, idx) =>
+        handleCreateOrderRequest(
+          makeRequest({
+            idempotency_key: `concurrent-total-${idx}-12345678`,
+            address_id: addrIds[idx],
+            payment_method: 'cod',
+            coupon_code: 'DEVWELCOME',
+            items: [
+              {
+                product_id: PRODUCT_BOWL_ID,
+                variant_id: VARIANT_REGULAR_ID,
+                addon_ids: [ADDON_DIP_ID],
+                quantity: 2,
+              },
+            ],
+          }),
+          {
+            requireAuthenticatedUser: async () => ({ user: { id: uid } }),
+            createServiceClient: () => client,
+            isAuthError: () => false,
+          },
+        ),
+      ),
+    );
+
+    const statuses = responses.map((r) => r.status);
+    expect(statuses.filter((s) => s === 201)).toHaveLength(2);
+    expect(statuses.filter((s) => s === 409)).toHaveLength(3);
+    expect(db.coupons[0].current_uses).toBe(2);
+    expect(db.orders).toHaveLength(2);
+    expect(db.order_items).toHaveLength(2);
+    expect(db.payments).toHaveLength(2);
+    expect(db.order_status_history).toHaveLength(2);
+  });
+
+  it('enforces max_uses_per_user atomically when the same user fires concurrent orders with distinct idempotency keys', async () => {
+    const db = createInitialDb();
+    db.coupons[0].max_total_uses = 50;
+    db.coupons[0].max_uses_per_user = 1;
+
+    const deps = makeDeps(db, true);
+    const responses = await Promise.all(
+      [1, 2, 3].map((n) =>
+        handleCreateOrderRequest(
+          makeRequest({
+            idempotency_key: `concurrent-user-${n}-12345678`,
+            address_id: ADDRESS_ID,
+            payment_method: 'cod',
+            coupon_code: 'DEVWELCOME',
+            items: [
+              {
+                product_id: PRODUCT_BOWL_ID,
+                variant_id: VARIANT_REGULAR_ID,
+                addon_ids: [ADDON_DIP_ID],
+                quantity: 2,
+              },
+            ],
+          }),
+          deps,
+        ),
+      ),
+    );
+
+    const statuses = responses.map((r) => r.status);
+    expect(statuses.filter((s) => s === 201)).toHaveLength(1);
+    expect(statuses.filter((s) => s === 409)).toHaveLength(2);
+    expect(db.coupons[0].current_uses).toBe(1);
+    expect(db.orders).toHaveLength(1);
+    expect(db.payments).toHaveLength(1);
+  });
+
+  it('does not increment coupon current_uses when order persistence fails or when idempotency_key repeats', async () => {
+    const db = createInitialDb();
+    const baseClient = createMockServiceClient(db);
+
+    // Simulate failure inserting payment row
+    const failingPaymentsClient: ServiceDbClient = {
+      from(tableName: string) {
+        if (tableName === 'payments') {
+          return {
+            insert() {
+              return Promise.resolve({
+                data: null,
+                error: { message: 'Simulated payment insert failure' },
+              });
+            },
+          };
+        }
+        return baseClient.from(tableName);
+      },
+      rpc: baseClient.rpc,
+    };
+
+    const failedRes = await handleCreateOrderRequest(
+      makeRequest({
+        idempotency_key: 'cod-fail-coupon-12345678',
+        address_id: ADDRESS_ID,
+        payment_method: 'cod',
+        coupon_code: 'DEVWELCOME',
+        items: [{ product_id: PRODUCT_BOWL_ID, variant_id: VARIANT_REGULAR_ID, quantity: 2 }],
+      }),
+      {
+        requireAuthenticatedUser: async () => ({ user: { id: USER_ID } }),
+        createServiceClient: () => failingPaymentsClient,
+        isAuthError: () => false,
+      },
+    );
+
+    expect(failedRes.status).toBe(500);
+    expect(db.orders).toHaveLength(0);
+    expect(db.coupons[0].current_uses).toBe(0);
+
+    // Now test idempotency retry with coupon does not double-increment current_uses
+    const deps = makeDeps(db, true);
+    const payload = {
+      idempotency_key: 'cod-idem-coupon-12345678',
+      address_id: ADDRESS_ID,
+      payment_method: 'cod',
+      coupon_code: 'DEVWELCOME',
+      items: [{ product_id: PRODUCT_BOWL_ID, variant_id: VARIANT_REGULAR_ID, quantity: 2 }],
+    };
+
+    const first = await handleCreateOrderRequest(makeRequest(payload), deps);
+    const second = await handleCreateOrderRequest(makeRequest(payload), deps);
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(200);
+    expect((await second.json()).deduplicated).toBe(true);
+    expect(db.orders).toHaveLength(1);
+    expect(db.coupons[0].current_uses).toBe(1);
+  });
+
+  it('validates private promo codes (is_public = false) via validate-checkout and rejects exhausted/invalid coupons', async () => {
+    const db = createInitialDb();
+    db.coupons.push({
+      id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      code: 'VIPPRIVATE20',
+      title: 'VIP Private 20% Off',
+      discount_type: 'percentage',
+      discount_value: 20,
+      min_order_paise: 20000,
+      max_discount_paise: 15000,
+      valid_from: '2025-01-01T00:00:00.000Z',
+      valid_until: '2099-12-31T23:59:59.000Z',
+      max_total_uses: 5,
+      current_uses: 0,
+      max_uses_per_user: 1,
+      is_public: false,
+      is_active: true,
+    });
+
+    const validateDeps = {
+      requireAuthenticatedUser: async () => ({ user: { id: USER_ID } }),
+      createServiceClient: () => createMockServiceClient(db),
+      isAuthError: () => false,
+    };
+
+    const privateRes = await handleValidateCheckoutRequest(
+      new Request('https://example.supabase.co/functions/v1/validate-checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          address_id: ADDRESS_ID,
+          coupon_code: 'vipprivate20',
+          items: [{ product_id: PRODUCT_BOWL_ID, variant_id: VARIANT_REGULAR_ID, quantity: 2 }],
+        }),
+      }),
+      validateDeps,
+    );
+
+    expect(privateRes.status).toBe(200);
+    const privateJson = await privateRes.json();
+    expect(privateJson.valid).toBe(true);
+    expect(privateJson.coupon.code).toBe('VIPPRIVATE20');
+    // 2 * 24900 = 49800; 20% discount = 9960; discounted = 39840; packaging = 1000; delivery = 3000; 5% tax of 40840 = 2042
+    expect(privateJson.totals).toEqual({
+      subtotal_paise: 49800,
+      discount_paise: 9960,
+      delivery_fee_paise: 3000,
+      packaging_fee_paise: 1000,
+      tax_paise: 2042,
+      total_paise: 45882,
+    });
+
+    // Exhausted private coupon is rejected
+    db.coupons[1].current_uses = 5;
+    const exhaustedRes = await handleValidateCheckoutRequest(
+      new Request('https://example.supabase.co/functions/v1/validate-checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          address_id: ADDRESS_ID,
+          coupon_code: 'VIPPRIVATE20',
+          items: [{ product_id: PRODUCT_BOWL_ID, variant_id: VARIANT_REGULAR_ID, quantity: 2 }],
+        }),
+      }),
+      validateDeps,
+    );
+
+    expect(exhaustedRes.status).toBe(400);
+    expect((await exhaustedRes.json()).error.code).toBe('COUPON_NOT_APPLICABLE');
   });
 });

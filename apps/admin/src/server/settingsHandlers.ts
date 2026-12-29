@@ -21,7 +21,8 @@ export async function handleGetRestaurantSettings(
     .maybeSingle();
 
   if (error) {
-    return errRes('SETTINGS_LOAD_FAILED', error.message || 'Unable to load settings.', 500);
+    console.error('Restaurant settings load failed:', error);
+    return errRes('SETTINGS_LOAD_FAILED', 'Unable to load restaurant settings.', 500);
   }
   if (!data) {
     return errRes('SETTINGS_NOT_FOUND', 'Restaurant settings row was not found.', 404);
@@ -47,7 +48,11 @@ export async function handleUpdateRestaurantSettings(
 
   let body: Record<string, unknown>;
   try {
-    body = await req.json();
+    const raw = (await req.json()) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return errRes('INVALID_JSON', 'Request body must be a JSON object.');
+    }
+    body = raw as Record<string, unknown>;
   } catch {
     return errRes('INVALID_JSON', 'Request body must be valid JSON.');
   }
@@ -58,11 +63,16 @@ export async function handleUpdateRestaurantSettings(
   }
 
   const db = auth.serviceClient;
-  const { data: existing } = await db
+  const { data: existing, error: findErr } = await db
     .from('restaurant_settings')
     .select('id, logo_url')
     .eq('singleton_key', true)
     .maybeSingle();
+
+  if (findErr) {
+    console.error('Restaurant settings lookup failed:', findErr);
+    return errRes('SETTINGS_LOOKUP_FAILED', 'Unable to verify restaurant settings.', 500);
+  }
 
   if (!existing) {
     return errRes('SETTINGS_NOT_FOUND', 'Restaurant settings row does not exist.', 404);
@@ -76,9 +86,10 @@ export async function handleUpdateRestaurantSettings(
     .single();
 
   if (updateErr) {
+    console.error('Restaurant settings update failed:', updateErr);
     return errRes(
       'SETTINGS_UPDATE_FAILED',
-      updateErr.message || 'Unable to save restaurant settings.',
+      'Unable to save restaurant settings.',
       500,
     );
   }

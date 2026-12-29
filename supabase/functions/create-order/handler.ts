@@ -229,11 +229,47 @@ export async function handleCreateOrderRequest(
     }
 
     if (validated.appliedCoupon) {
-      await serviceClient
-        .from('coupons')
-        .update({ current_uses: validated.appliedCoupon.current_uses + 1 })
-        .eq('id', validated.appliedCoupon.id)
-        .eq('current_uses', validated.appliedCoupon.current_uses);
+      if (typeof serviceClient.rpc !== 'function') {
+        await rollbackOrder();
+        return errorResponse(
+          'COUPON_REDEMPTION_UNAVAILABLE',
+          'Atomic coupon redemption RPC is unavailable.',
+          500,
+        );
+      }
+
+      const { data: rpcData, error: rpcErr } = (await serviceClient.rpc(
+        'redeem_coupon_for_order',
+        {
+          p_coupon_id: validated.appliedCoupon.id,
+          p_user_id: user.id,
+          p_order_id: createdOrder.id,
+        },
+      )) as {
+        data:
+          | Array<{ redeemed?: boolean; code?: string; message?: string; new_uses?: number }>
+          | { redeemed?: boolean; code?: string; message?: string; new_uses?: number }
+          | null;
+        error: unknown;
+      };
+
+      const rpcResult = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+      if (rpcErr || !rpcResult?.redeemed) {
+        await rollbackOrder();
+        if (rpcErr) {
+          console.error('Coupon redemption RPC error:', rpcErr);
+          return errorResponse(
+            'COUPON_REDEMPTION_FAILED',
+            'Unable to redeem promo code right now. Please try again.',
+            500,
+          );
+        }
+        return errorResponse(
+          rpcResult?.code || 'COUPON_LIMIT_REACHED',
+          rpcResult?.message || 'This promo code can no longer be redeemed.',
+          409,
+        );
+      }
     }
 
     const { data: fullOrder } = await serviceClient

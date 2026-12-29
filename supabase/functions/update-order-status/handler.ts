@@ -54,7 +54,16 @@ export async function handleUpdateOrderStatusRequest(
       .eq('id', user.id)
       .maybeSingle()) as { data: { id: string; role: string } | null; error: unknown };
 
-    if (profileErr || !callerProfile || !isStaffRole(callerProfile.role)) {
+    if (profileErr) {
+      console.error('Staff profile lookup failed:', profileErr);
+      return errorResponse(
+        'PROFILE_LOOKUP_FAILED',
+        'Unable to verify staff authorization right now.',
+        500,
+      );
+    }
+
+    if (!callerProfile || !isStaffRole(callerProfile.role)) {
       return errorResponse(
         'FORBIDDEN',
         'Only authorized restaurant admin or kitchen staff can update order status.',
@@ -70,7 +79,11 @@ export async function handleUpdateOrderStatusRequest(
     };
 
     try {
-      body = await req.json();
+      const parsed = (await req.json()) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return errorResponse('INVALID_JSON', 'Request body must be a JSON object.');
+      }
+      body = parsed as typeof body;
     } catch {
       return errorResponse('INVALID_JSON', 'Request body must be valid JSON.');
     }
@@ -100,7 +113,12 @@ export async function handleUpdateOrderStatusRequest(
       error: unknown;
     };
 
-    if (orderErr || !existingOrder) {
+    if (orderErr) {
+      console.error('Order lookup failed:', orderErr);
+      return errorResponse('ORDER_LOOKUP_FAILED', 'Unable to load order right now.', 500);
+    }
+
+    if (!existingOrder) {
       return errorResponse('ORDER_NOT_FOUND', 'Order was not found.', 404);
     }
 
@@ -171,11 +189,21 @@ export async function handleUpdateOrderStatusRequest(
     }
 
     if (shouldCollectCod) {
-      await serviceClient
+      const { error: paymentErr } = await serviceClient
         .from('payments')
         .update({ status: 'cod_collected' })
         .eq('order_id', existingOrder.id)
-        .eq('provider', 'cod');
+        .eq('provider', 'cod')
+        .eq('status', 'cod_pending');
+
+      if (paymentErr) {
+        console.error('COD payment update failed:', paymentErr);
+        return errorResponse(
+          'PAYMENT_UPDATE_FAILED',
+          'Order status updated, but COD payment collection record failed to update.',
+          500,
+        );
+      }
     }
 
     const { data: insertedHistory, error: historyErr } = (await serviceClient

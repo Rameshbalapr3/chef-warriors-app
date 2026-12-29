@@ -17,6 +17,15 @@ export interface RejectedAdminResult {
   message: string;
 }
 
+export function extractBearerToken(req: Request): string | null {
+  const authHeader = req.headers.get('Authorization')?.trim() ?? '';
+  if (!authHeader.toLowerCase().startsWith('bearer ')) {
+    return null;
+  }
+  const token = authHeader.slice(7).trim();
+  return token.length > 0 ? token : null;
+}
+
 /**
  * Strictly verifies that the incoming request belongs to an authenticated `'admin'` user.
  * Kitchen staff, customers, and drivers are rejected with 403 ADMIN_ONLY.
@@ -28,14 +37,15 @@ export async function requireAdminUser(
   if (!supabaseUrl || !supabaseAnonKey) {
     return {
       ok: false,
-      status: 500,
+      status: 503,
       code: 'CONFIG_MISSING',
-      message: 'Supabase configuration is missing.',
+      message:
+        'Admin portal Supabase environment variables (NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY) are missing or incomplete.',
     };
   }
 
-  const authHeader = req.headers.get('Authorization');
-  if (!authHeader) {
+  const token = extractBearerToken(req);
+  if (!token) {
     return {
       ok: false,
       status: 401,
@@ -45,7 +55,7 @@ export async function requireAdminUser(
   }
 
   const userClient = createClient(supabaseUrl, supabaseAnonKey, {
-    global: { headers: { Authorization: authHeader } },
+    global: { headers: { Authorization: `Bearer ${token}` } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
@@ -72,7 +82,17 @@ export async function requireAdminUser(
     .eq('id', userData.user.id)
     .maybeSingle();
 
-  if (profErr || !profile) {
+  if (profErr) {
+    console.error('Admin profile lookup failed:', profErr);
+    return {
+      ok: false,
+      status: 500,
+      code: 'PROFILE_LOOKUP_FAILED',
+      message: 'Unable to verify administrator permissions right now.',
+    };
+  }
+
+  if (!profile) {
     return {
       ok: false,
       status: 403,

@@ -73,6 +73,10 @@ export default function RestaurantSettingsPage() {
       serviceable_postal_codes: Array.isArray(data.serviceable_postal_codes)
         ? data.serviceable_postal_codes
         : [],
+      support_whatsapp: data.support_whatsapp ?? null,
+      privacy_policy_url: data.privacy_policy_url ?? null,
+      terms_url: data.terms_url ?? null,
+      refund_policy_text: data.refund_policy_text ?? null,
     };
     setForm(normalized);
     setMinOrderInr(formatPaiseForInput(normalized.min_order_paise));
@@ -168,12 +172,12 @@ export default function RestaurantSettingsPage() {
     const nextEntry: HolidayClosureRule = newHolidayClosed
       ? { date: newHolidayDate, label: newHolidayLabel.trim(), closed: true }
       : {
-          date: newHolidayDate,
-          label: newHolidayLabel.trim(),
-          closed: false,
-          open: newHolidayOpen,
-          close: newHolidayClose,
-        };
+        date: newHolidayDate,
+        label: newHolidayLabel.trim(),
+        closed: false,
+        open: newHolidayOpen,
+        close: newHolidayClose,
+      };
     updateField('holiday_closures', [
       ...form.holiday_closures.filter((h) => h.date !== newHolidayDate),
       nextEntry,
@@ -419,12 +423,42 @@ export default function RestaurantSettingsPage() {
                   />
                 </label>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
+                  WhatsApp Support
+                  <input
+                    type="text"
+                    className="input"
+                    placeholder="Optional WhatsApp number with country code"
+                    value={form.support_whatsapp ?? ''}
+                    onChange={(e) => updateField('support_whatsapp', e.target.value || null)}
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
                   Contact Email
                   <input
                     type="email"
                     className="input"
                     value={form.support_email ?? ''}
                     onChange={(e) => updateField('support_email', e.target.value || null)}
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
+                  Privacy Policy URL
+                  <input
+                    type="url"
+                    className="input"
+                    placeholder="https://..."
+                    value={form.privacy_policy_url ?? ''}
+                    onChange={(e) => updateField('privacy_policy_url', e.target.value || null)}
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
+                  Terms &amp; Conditions URL
+                  <input
+                    type="url"
+                    className="input"
+                    placeholder="https://..."
+                    value={form.terms_url ?? ''}
+                    onChange={(e) => updateField('terms_url', e.target.value || null)}
                   />
                 </label>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
@@ -507,6 +541,18 @@ export default function RestaurantSettingsPage() {
                   />
                 </label>
               </div>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 12, fontSize: 13, fontWeight: 600 }}>
+                Refund &amp; Cancellation Policy
+                <textarea
+                  rows={3}
+                  className="input"
+                  style={{ minHeight: 76, resize: 'vertical' }}
+                  placeholder="Optional customer-facing cancellation and refund policy text"
+                  value={form.refund_policy_text ?? ''}
+                  onChange={(e) => updateField('refund_policy_text', e.target.value || null)}
+                />
+              </label>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, fontSize: 13, fontWeight: 600 }}>
                 <input

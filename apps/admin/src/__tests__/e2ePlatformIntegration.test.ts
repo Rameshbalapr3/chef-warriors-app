@@ -362,6 +362,34 @@ function createSharedMockClient(db: MockPlatformDb): AdminDbClient & ServiceDbCl
 
       return builder;
     },
+    async rpc(fn: string, args: Record<string, unknown> = {}) {
+      if (fn !== 'redeem_coupon_for_order') {
+        return { data: null, error: { message: `Unexpected RPC: ${fn}` } };
+      }
+      const coupon = db.coupons.find((c) => c.id === args.p_coupon_id);
+      if (!coupon || coupon.is_active === false) {
+        return {
+          data: [{ redeemed: false, code: 'COUPON_NOT_APPLICABLE', message: 'Invalid coupon.' }],
+          error: null,
+        };
+      }
+      const maxTotal =
+        coupon.max_total_uses === null || coupon.max_total_uses === undefined
+          ? null
+          : Number(coupon.max_total_uses);
+      const curr = Number(coupon.current_uses ?? 0);
+      if (maxTotal !== null && curr >= maxTotal) {
+        return {
+          data: [{ redeemed: false, code: 'COUPON_LIMIT_REACHED', message: 'Coupon limit reached.' }],
+          error: null,
+        };
+      }
+      coupon.current_uses = curr + 1;
+      return {
+        data: [{ redeemed: true, code: 'REDEEMED', message: 'Redeemed', new_uses: coupon.current_uses }],
+        error: null,
+      };
+    },
   };
 }
 

@@ -14,6 +14,28 @@ export interface CheckoutItemPayload {
   special_instructions: string | null;
 }
 
+export class CheckoutFunctionError extends Error {
+  code: string;
+  status: number;
+  isNetworkError: boolean;
+  details?: unknown;
+
+  constructor(
+    code: string,
+    message: string,
+    status = 400,
+    isNetworkError = false,
+    details?: unknown,
+  ) {
+    super(message);
+    this.name = 'CheckoutFunctionError';
+    this.code = code;
+    this.status = status;
+    this.isNetworkError = isNetworkError;
+    this.details = details;
+  }
+}
+
 export interface CheckoutValidationResponse {
   valid: boolean;
   currency: string;
@@ -36,22 +58,65 @@ export interface CheckoutValidationResponse {
     cod_max_order_paise: number | null;
     online_payment_enabled: boolean;
   };
+  restaurant?: {
+    name: string;
+    tax_inclusive: boolean;
+    delivery_enabled: boolean;
+    estimated_prep_minutes: number;
+    estimated_delivery_minutes: number;
+    delivery_zone_name: string | null;
+  };
 }
 
-async function extractFunctionErrorMessage(error: unknown, fallback: string): Promise<string> {
+async function extractFunctionError(
+  error: unknown,
+  fallback: string,
+  networkFallback: string,
+): Promise<CheckoutFunctionError> {
+  if (error instanceof CheckoutFunctionError) {
+    return error;
+  }
+
   if (error && typeof error === 'object' && 'context' in error) {
     const ctx = (error as { context?: Response }).context;
     if (ctx && typeof ctx.json === 'function') {
       try {
-        const body = (await ctx.json()) as { error?: { message?: string } };
-        if (body?.error?.message) return body.error.message;
+        const body = (await ctx.json()) as {
+          error?: { code?: string; message?: string; details?: unknown };
+        };
+        if (body?.error?.message) {
+          return new CheckoutFunctionError(
+            body.error.code || 'VALIDATION_ERROR',
+            body.error.message,
+            ctx.status || 400,
+            false,
+            body.error.details,
+          );
+        }
       } catch {
-        // ignore JSON parse errors
+        // Ignore JSON parse failures on non-JSON responses
+      }
+      if (typeof ctx.status === 'number' && ctx.status >= 500) {
+        return new CheckoutFunctionError('SERVER_ERROR', networkFallback, ctx.status, true);
       }
     }
   }
-  if (error instanceof Error && error.message) return error.message;
-  return fallback;
+
+  const errName =
+    error && typeof error === 'object' && 'name' in error
+      ? String((error as { name?: unknown }).name)
+      : '';
+  const msg = error instanceof Error ? error.message : '';
+  const looksLikeNetwork =
+    errName === 'FunctionsFetchError' ||
+    errName === 'FunctionsRelayError' ||
+    /network|fetch|timeout|failed to send|unable to reach/i.test(msg);
+
+  if (looksLikeNetwork) {
+    return new CheckoutFunctionError('NETWORK_ERROR', networkFallback, 0, true);
+  }
+
+  return new CheckoutFunctionError('FUNCTION_ERROR', msg || fallback, 500, false);
 }
 
 export async function validateCheckout(params: {
@@ -61,26 +126,52 @@ export async function validateCheckout(params: {
   paymentMethod?: PaymentMethod;
 }): Promise<CheckoutValidationResponse> {
   if (!isSupabaseConfigured()) {
-    throw new Error('Supabase is not configured yet.');
+    throw new CheckoutFunctionError(
+      'CONFIG_MISSING',
+      'Supabase is not configured yet.',
+      503,
+      false,
+    );
   }
-  const { data, error } = await supabase.functions.invoke<CheckoutValidationResponse>(
-    'validate-checkout',
-    {
-      body: {
-        items: params.items,
-        address_id: params.addressId ?? null,
-        coupon_code: params.couponCode ?? null,
-        payment_method: params.paymentMethod,
-      },
-    },
-  );
-  if (error) {
-    throw new Error(await extractFunctionErrorMessage(error, 'Checkout validation failed.'));
+
+  try {
+    const body: Record<string, unknown> = {
+      items: params.items,
+      address_id: params.addressId ?? null,
+      coupon_code: params.couponCode ?? null,
+    };
+    if (params.paymentMethod) {
+      body.payment_method = params.paymentMethod;
+    }
+
+    const { data, error } = await supabase.functions.invoke<CheckoutValidationResponse>(
+      'validate-checkout',
+      { body },
+    );
+    if (error) {
+      throw await extractFunctionError(
+        error,
+        'Checkout validation failed.',
+        'Unable to reach server for checkout validation. Check your connection and try again.',
+      );
+    }
+    if (!data) {
+      throw new CheckoutFunctionError(
+        'EMPTY_RESPONSE',
+        'Empty response from checkout validation.',
+        502,
+        true,
+      );
+    }
+    return data;
+  } catch (err) {
+    if (err instanceof CheckoutFunctionError) throw err;
+    throw await extractFunctionError(
+      err,
+      'Checkout validation failed.',
+      'Unable to reach server for checkout validation. Check your connection and try again.',
+    );
   }
-  if (!data) {
-    throw new Error('Empty response from checkout validation.');
-  }
-  return data;
 }
 
 export async function createOrder(params: {
@@ -91,26 +182,44 @@ export async function createOrder(params: {
   paymentMethod: PaymentMethod;
   notes?: string | null;
 }): Promise<{ order: Order; deduplicated: boolean }> {
-  const { data, error } = await supabase.functions.invoke<{ order: Order; deduplicated: boolean }>(
-    'create-order',
-    {
-      body: {
-        idempotency_key: params.idempotencyKey,
-        items: params.items,
-        address_id: params.addressId,
-        coupon_code: params.couponCode ?? null,
-        payment_method: params.paymentMethod,
-        notes: params.notes ?? null,
+  try {
+    const { data, error } = await supabase.functions.invoke<{ order: Order; deduplicated: boolean }>(
+      'create-order',
+      {
+        body: {
+          idempotency_key: params.idempotencyKey,
+          items: params.items,
+          address_id: params.addressId,
+          coupon_code: params.couponCode ?? null,
+          payment_method: params.paymentMethod,
+          notes: params.notes ?? null,
+        },
       },
-    },
-  );
-  if (error) {
-    throw new Error(await extractFunctionErrorMessage(error, 'Unable to place order.'));
+    );
+    if (error) {
+      throw await extractFunctionError(
+        error,
+        'Unable to place order.',
+        'Network issue while placing your order. Your cart was preserved — tap Place COD Order to safely retry.',
+      );
+    }
+    if (!data?.order) {
+      throw new CheckoutFunctionError(
+        'ORDER_CREATE_FAILED',
+        'Order creation did not return an order.',
+        502,
+        true,
+      );
+    }
+    return data;
+  } catch (err) {
+    if (err instanceof CheckoutFunctionError) throw err;
+    throw await extractFunctionError(
+      err,
+      'Unable to place order.',
+      'Network issue while placing your order. Your cart was preserved — tap Place COD Order to safely retry.',
+    );
   }
-  if (!data?.order) {
-    throw new Error('Order creation did not return an order.');
-  }
-  return data;
 }
 
 export async function createRazorpayOrder(orderId: string): Promise<{
@@ -124,8 +233,10 @@ export async function createRazorpayOrder(orderId: string): Promise<{
     body: { order_id: orderId },
   });
   if (error) {
-    throw new Error(
-      await extractFunctionErrorMessage(error, 'Unable to initiate Razorpay payment.'),
+    throw await extractFunctionError(
+      error,
+      'Unable to initiate Razorpay payment.',
+      'Network error while initiating Razorpay payment.',
     );
   }
   return data;
@@ -146,7 +257,11 @@ export async function verifyRazorpayPayment(params: {
     },
   });
   if (error) {
-    throw new Error(await extractFunctionErrorMessage(error, 'Payment verification failed.'));
+    throw await extractFunctionError(
+      error,
+      'Payment verification failed.',
+      'Network error while verifying payment.',
+    );
   }
   return data;
 }

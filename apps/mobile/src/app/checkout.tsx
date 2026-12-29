@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
@@ -18,11 +18,13 @@ import {
   formatAddressSummary,
   resolveActiveAddress,
 } from '@/services/addressService';
-import { fetchCheckoutReviewPreview } from '@/services/checkoutService';
-import { createOrder } from '@/services/orderService';
+import {
+  CheckoutFunctionError,
+  createOrder,
+  validateCheckout,
+} from '@/services/orderService';
 import {
   selectCartCount,
-  selectCartSubtotalPaise,
   toCheckoutItemsPayload,
   useCartStore,
 } from '@/store/cartStore';
@@ -74,27 +76,40 @@ export default function CheckoutScreen() {
 
   const checkoutPayload = useMemo(() => toCheckoutItemsPayload(items), [items]);
   const itemCount = selectCartCount(items);
-  const cartSubtotalPaise = selectCartSubtotalPaise(items);
+  const checkoutFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        items: checkoutPayload,
+        addressId: activeAddress?.id ?? null,
+        couponCode: appliedCouponCode ?? null,
+        notes: orderNotes.trim(),
+      }),
+    [activeAddress?.id, appliedCouponCode, checkoutPayload, orderNotes],
+  );
+  const lastFingerprintRef = useRef<string>(checkoutFingerprint);
+
+  useEffect(() => {
+    if (lastFingerprintRef.current !== checkoutFingerprint) {
+      lastFingerprintRef.current = checkoutFingerprint;
+      setIdempotencyKey(makeIdempotencyKey());
+    }
+  }, [checkoutFingerprint]);
 
   const reviewQuery = useQuery({
     queryKey: [
       'checkout-review',
       user?.id,
       checkoutPayload,
-      cartSubtotalPaise,
       activeAddress?.id ?? null,
       appliedCouponCode ?? null,
-      paymentMethod,
     ],
     queryFn: () =>
-      fetchCheckoutReviewPreview({
+      validateCheckout({
         items: checkoutPayload,
-        subtotalPaise: cartSubtotalPaise,
-        address: activeAddress,
-        couponCode: appliedCouponCode,
-        paymentMethod,
+        addressId: activeAddress?.id ?? null,
+        couponCode: appliedCouponCode ?? null,
       }),
-    enabled: Boolean(user?.id) && items.length > 0,
+    enabled: Boolean(user?.id) && items.length > 0 && !addressesQuery.isLoading,
     retry: false,
   });
 
@@ -141,10 +156,32 @@ export default function CheckoutScreen() {
 
   const currency = reviewQuery.data?.currency ?? settingsQuery.data?.currency ?? 'INR';
   const totals = reviewQuery.data?.totals;
-  const eligibility = reviewQuery.data?.eligibility;
   const paymentOptions = reviewQuery.data?.payment_options;
-  const unavailableProducts = reviewQuery.data?.unavailableProductNames ?? [];
-  const reviewErrorMessage = reviewQuery.error instanceof Error ? reviewQuery.error.message : null;
+  const restaurantMeta = reviewQuery.data?.restaurant;
+  const taxInclusive = restaurantMeta?.tax_inclusive ?? settingsQuery.data?.tax_inclusive ?? false;
+
+  const reviewError = reviewQuery.error;
+  const reviewErrorCode =
+    reviewError instanceof CheckoutFunctionError ? reviewError.code : null;
+  const isReviewNetworkError =
+    reviewError instanceof CheckoutFunctionError ? reviewError.isNetworkError : false;
+  const reviewErrorMessage = reviewError instanceof Error ? reviewError.message : null;
+  const isCouponError =
+    reviewErrorCode === 'INVALID_COUPON' || reviewErrorCode === 'COUPON_NOT_APPLICABLE';
+
+  const restaurantOpen = reviewErrorCode !== 'RESTAURANT_CLOSED';
+  const deliveryBlockedByServer =
+    reviewErrorCode === 'DELIVERY_DISABLED' ||
+    reviewErrorCode === 'OUT_OF_DELIVERY_AREA' ||
+    reviewErrorCode === 'INVALID_ADDRESS';
+  const deliveryEligible = Boolean(activeAddress) && !deliveryBlockedByServer;
+  const deliveryMessage = deliveryBlockedByServer
+    ? reviewErrorMessage ?? 'Delivery is currently unavailable for this address.'
+    : !activeAddress
+      ? 'Select or add a delivery address to verify serviceability.'
+      : restaurantMeta?.delivery_zone_name
+        ? `Delivery available to ${restaurantMeta.delivery_zone_name} (PIN ${activeAddress.postal_code}).`
+        : `Delivery available to PIN ${activeAddress.postal_code}.`;
 
   const handleApplyCoupon = () => {
     const trimmed = couponInput.trim().toUpperCase();
@@ -154,7 +191,6 @@ export default function CheckoutScreen() {
     }
     setCouponInputError(null);
     setSubmitError(null);
-    setIdempotencyKey(makeIdempotencyKey());
     setAppliedCouponCode(trimmed);
   };
 
@@ -162,7 +198,6 @@ export default function CheckoutScreen() {
     setCouponInput('');
     setCouponInputError(null);
     setSubmitError(null);
-    setIdempotencyKey(makeIdempotencyKey());
     setAppliedCouponCode(null);
   };
 
@@ -171,6 +206,7 @@ export default function CheckoutScreen() {
     Boolean(totals) &&
     Boolean(reviewQuery.data?.valid) &&
     !reviewErrorMessage &&
+    !reviewQuery.isFetching &&
     confirmedReview &&
     paymentMethod === 'cod' &&
     paymentOptions?.cod_enabled !== false &&
@@ -265,74 +301,89 @@ export default function CheckoutScreen() {
       contentStyle={styles.scrollContent}
       stickyFooter={stickyFooter}>
       {/* 1. Restaurant Availability & Delivery Eligibility */}
-      {eligibility ? (
-        <View
+      <View
+        style={[
+          styles.card,
+          AppShadows.xs,
+          {
+            backgroundColor: colors.surface,
+            borderColor:
+              restaurantOpen && deliveryEligible && !reviewErrorMessage
+                ? colors.border
+                : colors.danger,
+          },
+        ]}>
+        <View style={styles.cardHeader}>
+          <View style={styles.statusHeader}>
+            <Ionicons
+              name={restaurantOpen ? 'checkmark-circle' : 'alert-circle'}
+              size={19}
+              color={restaurantOpen ? colors.success : colors.danger}
+            />
+            <Text style={[styles.cardTitle, { color: colors.text }]}>
+              {restaurantMeta?.name ?? settingsQuery.data?.name ?? 'Kitchen'}
+            </Text>
+          </View>
+          <StatusPill
+            label={
+              reviewQuery.isFetching
+                ? 'Verifying...'
+                : restaurantOpen
+                  ? 'Open now'
+                  : 'Closed'
+            }
+            tone={
+              reviewQuery.isFetching
+                ? 'info'
+                : restaurantOpen
+                  ? 'success'
+                  : 'danger'
+            }
+          />
+        </View>
+
+        <Text
           style={[
-            styles.card,
-            AppShadows.xs,
+            styles.eligibilityText,
             {
-              backgroundColor: colors.surface,
-              borderColor:
-                eligibility.restaurantOpen && eligibility.deliveryEligible
-                  ? colors.border
-                  : colors.danger,
+              color: deliveryBlockedByServer ? colors.danger : colors.textSecondary,
             },
           ]}>
-          <View style={styles.cardHeader}>
-            <View style={styles.statusHeader}>
-              <Ionicons
-                name={eligibility.restaurantOpen ? 'checkmark-circle' : 'alert-circle'}
-                size={19}
-                color={eligibility.restaurantOpen ? colors.success : colors.danger}
-              />
-              <Text style={[styles.cardTitle, { color: colors.text }]}>
-                {settingsQuery.data?.name ?? 'Kitchen'}
-              </Text>
-            </View>
-            <StatusPill
-              label={eligibility.restaurantStatusLabel}
-              tone={eligibility.restaurantOpen ? 'success' : 'danger'}
-            />
+          {deliveryMessage}
+        </Text>
+
+        {(restaurantMeta?.delivery_enabled ?? settingsQuery.data?.delivery_enabled) !== false ? (
+          <View style={[styles.etaPill, { backgroundColor: colors.surfaceTint }]}>
+            <Ionicons name="time-outline" size={14} color={colors.primary} />
+            <Text style={[styles.etaText, { color: colors.textSecondary }]}>
+              Est. {restaurantMeta?.estimated_prep_minutes ?? settingsQuery.data?.estimated_prep_minutes ?? 20}m prep •{' '}
+              {restaurantMeta?.estimated_delivery_minutes ?? settingsQuery.data?.estimated_delivery_minutes ?? 35}m delivery
+            </Text>
           </View>
+        ) : null}
 
-          <Text
-            style={[
-              styles.eligibilityText,
-              {
-                color: eligibility.deliveryEligible ? colors.textSecondary : colors.danger,
-              },
-            ]}>
-            {eligibility.deliveryEligibilityMessage}
-          </Text>
-
-          {settingsQuery.data && settingsQuery.data.delivery_enabled !== false ? (
-            <View style={[styles.etaPill, { backgroundColor: colors.surfaceTint }]}>
-              <Ionicons name="time-outline" size={14} color={colors.primary} />
-              <Text style={[styles.etaText, { color: colors.textSecondary }]}>
-                Est. {settingsQuery.data.estimated_prep_minutes ?? 20}m prep •{' '}
-                {settingsQuery.data.estimated_delivery_minutes ?? 35}m delivery
-              </Text>
-            </View>
-          ) : null}
-
-          {eligibility.minimumOrderMessage ? (
-            <View style={[styles.warnBox, { backgroundColor: colors.warningSoft }]}>
-              <Ionicons name="alert-circle" size={16} color={colors.warning} />
-              <Text style={[styles.warnText, { color: colors.warning }]}>
-                {eligibility.minimumOrderMessage}
-              </Text>
-            </View>
-          ) : null}
-          {unavailableProducts.length > 0 ? (
-            <View style={[styles.warnBox, { backgroundColor: colors.dangerSoft }]}>
-              <Ionicons name="close-circle" size={16} color={colors.danger} />
-              <Text style={[styles.warnText, { color: colors.danger }]}>
-                Unavailable item(s): {unavailableProducts.join(', ')}. Return to Cart to update.
-              </Text>
-            </View>
-          ) : null}
-        </View>
-      ) : null}
+        {reviewErrorCode === 'MIN_ORDER_NOT_MET' && reviewErrorMessage ? (
+          <View style={[styles.warnBox, { backgroundColor: colors.warningSoft }]}>
+            <Ionicons name="alert-circle" size={16} color={colors.warning} />
+            <Text style={[styles.warnText, { color: colors.warning }]}>{reviewErrorMessage}</Text>
+          </View>
+        ) : null}
+        {(reviewErrorCode === 'PRODUCT_OUT_OF_STOCK' ||
+          reviewErrorCode === 'PRODUCT_UNAVAILABLE' ||
+          reviewErrorCode === 'VARIANT_REQUIRED' ||
+          reviewErrorCode === 'INVALID_VARIANT' ||
+          reviewErrorCode === 'ADDON_MIN_REQUIRED' ||
+          reviewErrorCode === 'ADDON_MAX_EXCEEDED' ||
+          reviewErrorCode === 'INVALID_ADDON') &&
+        reviewErrorMessage ? (
+          <View style={[styles.warnBox, { backgroundColor: colors.dangerSoft }]}>
+            <Ionicons name="close-circle" size={16} color={colors.danger} />
+            <Text style={[styles.warnText, { color: colors.danger }]}>
+              {reviewErrorMessage} Return to Cart to update.
+            </Text>
+          </View>
+        ) : null}
+      </View>
 
       {/* 2. Delivery Address */}
       <View
@@ -495,9 +546,31 @@ export default function CheckoutScreen() {
           <Text style={[styles.errorText, { color: colors.danger }]}>{couponInputError}</Text>
         ) : null}
         {appliedCouponCode ? (
-          <View style={[styles.couponAppliedRow, { backgroundColor: colors.successSoft }]}>
-            <Text style={[styles.appliedTag, { color: colors.success }]}>
-              {reviewQuery.data?.coupon?.message ?? `Checking ${appliedCouponCode}...`}
+          <View
+            style={[
+              styles.couponAppliedRow,
+              {
+                backgroundColor: isCouponError
+                  ? colors.dangerSoft
+                  : reviewQuery.isFetching
+                    ? colors.surfaceMuted
+                    : colors.successSoft,
+              },
+            ]}>
+            <Text
+              style={[
+                styles.appliedTag,
+                {
+                  color: isCouponError
+                    ? colors.danger
+                    : reviewQuery.isFetching
+                      ? colors.textSecondary
+                      : colors.success,
+                },
+              ]}>
+              {isCouponError
+                ? reviewErrorMessage
+                : reviewQuery.data?.coupon?.message ?? `Validating ${appliedCouponCode}...`}
             </Text>
             <Pressable
               onPress={handleRemoveCoupon}
@@ -509,14 +582,26 @@ export default function CheckoutScreen() {
         ) : null}
       </View>
 
-      {reviewErrorMessage ? (
+      {reviewErrorMessage && !isCouponError ? (
         <View
           style={[
             styles.errorBox,
             { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
           ]}>
           <Ionicons name="alert-circle" size={18} color={colors.danger} />
-          <Text style={[styles.errorText, { color: colors.danger }]}>{reviewErrorMessage}</Text>
+          <View style={styles.errorCopyWrap}>
+            <Text style={[styles.errorText, { color: colors.danger }]}>{reviewErrorMessage}</Text>
+            {isReviewNetworkError ? (
+              <AppButton
+                title="Retry Validation"
+                size="sm"
+                variant="secondary"
+                fullWidth={false}
+                onPress={() => void reviewQuery.refetch()}
+                style={styles.retryBtn}
+              />
+            ) : null}
+          </View>
         </View>
       ) : null}
 
@@ -660,9 +745,7 @@ export default function CheckoutScreen() {
               value={formatPaise(totals.packaging_fee_paise, currency)}
             />
             <BillRow
-              label={
-                settingsQuery.data?.tax_inclusive ? 'Taxes (Included)' : 'Applicable Taxes'
-              }
+              label={taxInclusive ? 'GST / Taxes (Included)' : 'Applicable GST / Taxes'}
               value={formatPaise(totals.tax_paise, currency)}
             />
             <View style={[styles.divider, { backgroundColor: colors.border }]} />
@@ -894,6 +977,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: AppSpacing.sm,
     paddingHorizontal: AppSpacing.md,
     paddingVertical: AppSpacing.sm,
     borderRadius: AppRadius.md,
@@ -975,15 +1059,22 @@ const styles = StyleSheet.create({
   },
   errorBox: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: AppSpacing.sm,
     padding: AppSpacing.md,
     borderRadius: AppRadius.md,
     borderWidth: 1,
   },
+  errorCopyWrap: {
+    flex: 1,
+    gap: AppSpacing.xs,
+  },
+  retryBtn: {
+    alignSelf: 'flex-start',
+  },
   errorText: {
     ...AppTypography.bodySmall,
-    flex: 1,
+    flexShrink: 1,
   },
   stickyFooter: {
     paddingHorizontal: AppSpacing.lg,

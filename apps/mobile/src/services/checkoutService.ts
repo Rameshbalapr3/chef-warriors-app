@@ -1,7 +1,5 @@
-import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { getRestaurantOpenStatus } from '@/services/menuService';
-import type { CheckoutItemPayload, CheckoutValidationResponse } from '@/services/orderService';
-import type { Address, Coupon, PaymentMethod, RestaurantSettings } from '@/types/database';
+import type { Address, Coupon, RestaurantSettings } from '@/types/database';
 
 export interface CheckoutEligibility {
   restaurantOpen: boolean;
@@ -10,12 +8,6 @@ export interface CheckoutEligibility {
   deliveryEligibilityMessage: string;
   meetsMinimumOrder: boolean;
   minimumOrderMessage: string | null;
-}
-
-export interface CheckoutPreviewResult extends CheckoutValidationResponse {
-  source: 'edge_function' | 'supabase_preview';
-  eligibility: CheckoutEligibility;
-  unavailableProductNames: string[];
 }
 
 /**
@@ -213,129 +205,5 @@ export function evaluateCheckoutEligibility(params: {
     minimumOrderMessage: meetsMinimumOrder
       ? null
       : `Add ₹${Math.trunc((shortfallPaise + 99) / 100)} more to meet the minimum order of ₹${Math.trunc(minPaise / 100)}.`,
-  };
-}
-
-/**
- * Edge-Function-ready checkout review interface.
- * Checks live Supabase `restaurant_settings`, active `products`, and public `coupons`
- * for an accurate client preview without creating orders or trusting client totals for payment.
- */
-export async function fetchCheckoutReviewPreview(params: {
-  items: CheckoutItemPayload[];
-  subtotalPaise: number;
-  address: Address | null;
-  couponCode?: string | null;
-  paymentMethod: PaymentMethod;
-}): Promise<CheckoutPreviewResult> {
-  if (!isSupabaseConfigured()) {
-    throw new Error('Supabase is not configured yet.');
-  }
-
-  const { data: settings, error: settingsErr } = await supabase
-    .from('restaurant_settings')
-    .select('*')
-    .eq('singleton_key', true)
-    .maybeSingle<RestaurantSettings>();
-
-  if (settingsErr) throw settingsErr;
-  if (!settings) {
-    throw new Error('Restaurant checkout rules are unavailable.');
-  }
-
-  const productIds = Array.from(new Set(params.items.map((i) => i.product_id)));
-  const unavailableProductNames: string[] = [];
-
-  if (productIds.length > 0) {
-    const { data: activeProducts, error: prodErr } = await supabase
-      .from('products')
-      .select('id, name, is_available, is_active')
-      .in('id', productIds);
-
-    if (prodErr) throw prodErr;
-
-    const productMap = new Map((activeProducts ?? []).map((p) => [p.id, p]));
-    for (const id of productIds) {
-      const p = productMap.get(id);
-      if (!p || !p.is_active) {
-        unavailableProductNames.push('Removed menu item');
-      } else if (!p.is_available) {
-        unavailableProductNames.push(p.name);
-      }
-    }
-  }
-
-  let appliedCoupon: CheckoutValidationResponse['coupon'] = null;
-  let discountPaise = 0;
-
-  const normalizedCode = params.couponCode?.trim().toUpperCase() ?? '';
-  if (normalizedCode.length > 0) {
-    const { data: coupon, error: couponErr } = await supabase
-      .from('coupons')
-      .select(
-        'id, code, title, description, discount_type, discount_value, max_discount_paise, min_order_paise, valid_from, valid_until, is_public, is_active',
-      )
-      .eq('code', normalizedCode)
-      .maybeSingle<Coupon>();
-
-    if (couponErr) throw couponErr;
-    if (!coupon) {
-      throw new Error(
-        `Promo code "${normalizedCode}" is invalid, expired, or requires server-side checkout verification.`,
-      );
-    }
-
-    const couponEval = evaluateCouponPreview(coupon, params.subtotalPaise);
-    if (!couponEval.valid) {
-      throw new Error(couponEval.message);
-    }
-
-    discountPaise = couponEval.discountPaise;
-    appliedCoupon = {
-      id: coupon.id,
-      code: coupon.code,
-      title: coupon.title,
-      message: couponEval.message,
-    };
-  }
-
-  const eligibility = evaluateCheckoutEligibility({
-    settings,
-    address: params.address,
-    subtotalPaise: params.subtotalPaise,
-  });
-
-  const { zoneDeliveryFeePaise } = resolveDeliveryEligibilityAndZoneFee({
-    settings,
-    address: params.address,
-  });
-
-  const totals = computeCheckoutTotalsPaise({
-    subtotalPaise: params.subtotalPaise,
-    discountPaise,
-    deliveryFeeOverridePaise: zoneDeliveryFeePaise,
-    settings,
-  });
-
-  const codAllowedByCap =
-    settings.cod_max_order_paise === null || totals.total_paise <= settings.cod_max_order_paise;
-
-  return {
-    valid:
-      eligibility.restaurantOpen &&
-      eligibility.deliveryEligible &&
-      eligibility.meetsMinimumOrder &&
-      unavailableProductNames.length === 0,
-    currency: settings.currency,
-    coupon: appliedCoupon,
-    totals,
-    payment_options: {
-      cod_enabled: settings.cod_enabled && codAllowedByCap,
-      cod_max_order_paise: settings.cod_max_order_paise,
-      online_payment_enabled: settings.online_payment_enabled,
-    },
-    source: 'supabase_preview',
-    eligibility,
-    unavailableProductNames,
   };
 }

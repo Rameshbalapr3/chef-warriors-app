@@ -37,7 +37,11 @@ import {
 } from '@/features/menu/hooks';
 import { formatPaise, getEffectiveProductPricePaise } from '@/lib/money';
 import { fetchAddresses, resolveActiveAddress } from '@/services/addressService';
-import { getRestaurantOpenStatus, getTodayHoursSummary } from '@/services/menuService';
+import {
+  getRestaurantOpenStatus,
+  getTodayHoursSummary,
+  productRequiresCustomization,
+} from '@/services/menuService';
 import { selectCartCount, selectCartSubtotalPaise, useCartStore } from '@/store/cartStore';
 import { useUiStore } from '@/store/uiStore';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
@@ -124,7 +128,7 @@ export default function HomeScreen() {
   }, [items]);
 
   const handleQuickAddOrOpen = (product: Product) => {
-    if (!product.is_available || (product.product_variants?.length ?? 0) > 0) {
+    if (!product.is_available || productRequiresCustomization(product)) {
       router.push({ pathname: '/product/[id]', params: { id: product.id } });
       return;
     }
@@ -574,7 +578,7 @@ export default function HomeScreen() {
                       item.offer_price_paise !== null &&
                       item.offer_price_paise < item.price_paise;
                     const cartEntry = simpleCartItemByProductId.get(item.id);
-                    const hasVariants = (item.product_variants?.length ?? 0) > 0;
+                    const requiresCustomization = productRequiresCustomization(item);
 
                     return (
                       <View
@@ -660,7 +664,7 @@ export default function HomeScreen() {
                             ) : null}
                           </View>
 
-                          {!hasVariants && cartEntry && item.is_available ? (
+                          {!requiresCustomization && cartEntry && item.is_available ? (
                             <QuantityStepper
                               size="sm"
                               variant="tinted"
@@ -775,9 +779,9 @@ export default function HomeScreen() {
               onAction={
                 vegOnly || selectedCategoryId
                   ? () => {
-                      setVegOnly(false);
-                      setSelectedCategoryId(null);
-                    }
+                    setVegOnly(false);
+                    setSelectedCategoryId(null);
+                  }
                   : undefined
               }
             />

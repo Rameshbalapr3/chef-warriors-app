@@ -62,6 +62,9 @@ export interface AdminRestaurantSettings {
   support_phone: string | null;
   support_whatsapp: string | null;
   support_email: string | null;
+  privacy_policy_url?: string | null;
+  terms_url?: string | null;
+  refund_policy_text?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -82,6 +85,23 @@ const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const PIN_REGEX = /^\d{6}$/;
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_REGEX = /^[+]?[0-9\s()-]{7,20}$/;
+
+export function isValidHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function isValidSupportNumber(value: string): boolean {
+  const trimmed = value.trim();
+  if (!PHONE_REGEX.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length >= 7 && digits.length <= 15;
+}
 
 export function isValidPostalCode(pin: string): boolean {
   return PIN_REGEX.test(pin.trim());
@@ -104,6 +124,22 @@ export function validateRestaurantSettingsUpdate(raw: Record<string, unknown>):
     return { ok: false, message: 'Branch name must be between 2 and 100 characters.' };
   }
 
+  const supportPhone =
+    typeof raw.support_phone === 'string' && raw.support_phone.trim().length > 0
+      ? raw.support_phone.trim()
+      : null;
+  if (supportPhone && !isValidSupportNumber(supportPhone)) {
+    return { ok: false, message: 'Contact phone number is invalid (7–15 digits).' };
+  }
+
+  const supportWhatsapp =
+    typeof raw.support_whatsapp === 'string' && raw.support_whatsapp.trim().length > 0
+      ? raw.support_whatsapp.trim()
+      : null;
+  if (supportWhatsapp && !isValidSupportNumber(supportWhatsapp)) {
+    return { ok: false, message: 'WhatsApp support number is invalid (7–15 digits).' };
+  }
+
   const supportEmail =
     typeof raw.support_email === 'string' && raw.support_email.trim().length > 0
       ? raw.support_email.trim()
@@ -111,6 +147,27 @@ export function validateRestaurantSettingsUpdate(raw: Record<string, unknown>):
   if (supportEmail && !EMAIL_REGEX.test(supportEmail)) {
     return { ok: false, message: 'Contact email address is invalid.' };
   }
+
+  const privacyPolicyUrl =
+    typeof raw.privacy_policy_url === 'string' && raw.privacy_policy_url.trim().length > 0
+      ? raw.privacy_policy_url.trim()
+      : null;
+  if (privacyPolicyUrl && !isValidHttpUrl(privacyPolicyUrl)) {
+    return { ok: false, message: 'Privacy Policy URL must start with http:// or https://.' };
+  }
+
+  const termsUrl =
+    typeof raw.terms_url === 'string' && raw.terms_url.trim().length > 0
+      ? raw.terms_url.trim()
+      : null;
+  if (termsUrl && !isValidHttpUrl(termsUrl)) {
+    return { ok: false, message: 'Terms & Conditions URL must start with http:// or https://.' };
+  }
+
+  const refundPolicyText =
+    typeof raw.refund_policy_text === 'string' && raw.refund_policy_text.trim().length > 0
+      ? raw.refund_policy_text.trim().slice(0, 2000)
+      : null;
 
   const gstNumber =
     typeof raw.gst_number === 'string' && raw.gst_number.trim().length > 0
@@ -290,12 +347,12 @@ export function validateRestaurantSettingsUpdate(raw: Record<string, unknown>):
   // Derive serviceable_postal_codes cleanly from active delivery zones if zones are configured
   const explicitPins = Array.isArray(raw.serviceable_postal_codes)
     ? Array.from(
-        new Set(
-          (raw.serviceable_postal_codes as string[])
-            .map((p) => String(p).trim())
-            .filter(Boolean),
-        ),
-      )
+      new Set(
+        (raw.serviceable_postal_codes as string[])
+          .map((p) => String(p).trim())
+          .filter(Boolean),
+      ),
+    )
     : [];
 
   for (const pin of explicitPins) {
@@ -307,12 +364,12 @@ export function validateRestaurantSettingsUpdate(raw: Record<string, unknown>):
   const serviceablePostalCodes =
     deliveryZones.length > 0
       ? Array.from(
-          new Set(
-            deliveryZones
-              .filter((z) => z.is_active)
-              .flatMap((z) => z.postal_codes),
-          ),
-        )
+        new Set(
+          deliveryZones
+            .filter((z) => z.is_active)
+            .flatMap((z) => z.postal_codes),
+        ),
+      )
       : explicitPins;
 
   // Tax (GST bps: 0..5000 = 0%..50%)
@@ -376,11 +433,12 @@ export function validateRestaurantSettingsUpdate(raw: Record<string, unknown>):
       cod_enabled: raw.cod_enabled !== false,
       cod_max_order_paise: codMaxOrderPaise,
       online_payment_enabled: false,
-      support_phone:
-        typeof raw.support_phone === 'string' && raw.support_phone.trim()
-          ? raw.support_phone.trim()
-          : null,
+      support_phone: supportPhone,
+      support_whatsapp: supportWhatsapp,
       support_email: supportEmail,
+      privacy_policy_url: privacyPolicyUrl,
+      terms_url: termsUrl,
+      refund_policy_text: refundPolicyText,
     },
   };
 }
