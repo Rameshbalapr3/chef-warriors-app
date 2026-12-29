@@ -1,17 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { type InfiniteData, useQuery, useQueryClient } from '@tanstack/react-query';
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
-import { AppInput } from '@/components/ui/AppInput';
+import { AppInput, type AppInputRef } from '@/components/ui/AppInput';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { LoadingState } from '@/components/ui/StateViews';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { useAuth } from '@/features/auth/AuthContext';
+import { ORDER_STATUS_META, isOrderActive } from '@/features/orders/orderStatus';
 import { profileSchema, type ProfileFormValues } from '@/schemas/auth';
 import {
   fetchAddresses,
@@ -20,12 +22,25 @@ import {
 } from '@/services/addressService';
 import { mapAuthErrorMessage, updateProfile } from '@/services/authService';
 import { setOrderNotificationsPreference } from '@/services/notificationsService';
-import { useUiStore } from '@/store/uiStore';
+import { selectCartCount, useCartStore } from '@/store/cartStore';
+import { type ThemePreference, useUiStore } from '@/store/uiStore';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
+import type { Order } from '@/types/database';
+
+const THEME_OPTIONS: {
+  value: ThemePreference;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { value: 'system', label: 'System', icon: 'phone-portrait-outline' },
+  { value: 'light', label: 'Light', icon: 'sunny-outline' },
+  { value: 'dark', label: 'Dark', icon: 'moon-outline' },
+];
 
 export default function ProfileScreen() {
   const { colors } = useAppTheme();
+  const qc = useQueryClient();
   const {
     user,
     profile,
@@ -38,10 +53,16 @@ export default function ProfileScreen() {
   const selectedAddressId = useUiStore((s) => s.selectedAddressId);
   const orderNotificationsEnabled = useUiStore((s) => s.orderNotificationsEnabled);
   const lastNotificationPermission = useUiStore((s) => s.lastNotificationPermission);
+  const themePreference = useUiStore((s) => s.themePreference);
+  const setThemePreference = useUiStore((s) => s.setThemePreference);
+  const cartItems = useCartStore((s) => s.items);
+  const cartCount = selectCartCount(cartItems);
+  const phoneInputRef = useRef<AppInputRef>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pushMessage, setPushMessage] = useState<string | null>(null);
   const [updatingPushPref, setUpdatingPushPref] = useState(false);
+  const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   const addressesQuery = useQuery({
@@ -50,16 +71,27 @@ export default function ProfileScreen() {
     enabled: Boolean(user?.id),
   });
 
+  const savedAddresses = useMemo(() => addressesQuery.data ?? [], [addressesQuery.data]);
   const activeAddress = useMemo(
-    () => resolveActiveAddress(addressesQuery.data ?? [], selectedAddressId),
-    [addressesQuery.data, selectedAddressId],
+    () => resolveActiveAddress(savedAddresses, selectedAddressId),
+    [savedAddresses, selectedAddressId],
   );
+
+  const cachedOrdersData = user?.id
+    ? qc.getQueryData<InfiniteData<{ orders: Order[]; hasMore: boolean }>>(['orders', user.id])
+    : undefined;
+  const activeOrder = useMemo(() => {
+    const allOrders = cachedOrdersData?.pages.flatMap((page) => page.orders) ?? [];
+    return allOrders.find((order) => isOrderActive(order.status)) ?? null;
+  }, [cachedOrdersData]);
+
+  const appVersion = Constants.expoConfig?.version ?? '1.0.0';
 
   const {
     control,
     handleSubmit,
     reset,
-    formState: { errors, isSubmitting },
+    formState: { errors, isDirty, isSubmitting },
   } = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
     defaultValues: {
@@ -160,10 +192,69 @@ export default function ProfileScreen() {
               <Text style={[styles.emailText, { color: colors.textSecondary }]} numberOfLines={1}>
                 {user.email}
               </Text>
-              <View style={styles.rolePillWrap}>
+              <View style={styles.identityBadgesRow}>
                 <StatusPill label={`Role: ${profile?.role ?? 'customer'}`} tone="info" />
+                {user.email_confirmed_at ? (
+                  <StatusPill label="Verified" tone="success" />
+                ) : null}
               </View>
             </View>
+          </View>
+
+          {/* Active Order Shortcut (from cached orders when present) */}
+          {activeOrder ? (
+            <Pressable
+              onPress={() =>
+                router.push({ pathname: '/tracking/[id]', params: { id: activeOrder.id } })
+              }
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.activeOrderBanner,
+                AppShadows.xs,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primary,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}>
+              <View style={styles.activeOrderCopy}>
+                <Text style={[styles.activeOrderTitle, { color: colors.text }]}>
+                  Order #{activeOrder.order_number} •{' '}
+                  {ORDER_STATUS_META[activeOrder.status].label}
+                </Text>
+                <Text style={[styles.activeOrderSub, { color: colors.textSecondary }]}>
+                  Tap to track live delivery status
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.primary} />
+            </Pressable>
+          ) : null}
+
+          {/* Quick Actions */}
+          <View style={styles.quickActionsRow}>
+            <QuickActionTile
+              icon="receipt-outline"
+              label="Orders"
+              onPress={() => router.push('/(tabs)/orders')}
+            />
+            <QuickActionTile
+              icon="location-outline"
+              label={savedAddresses.length > 0 ? `Addresses (${savedAddresses.length})` : 'Addresses'}
+              onPress={() => router.push('/address')}
+            />
+            {cartCount > 0 ? (
+              <QuickActionTile
+                icon="bag-handle-outline"
+                label={`Cart (${cartCount})`}
+                onPress={() => router.push('/cart')}
+              />
+            ) : (
+              <QuickActionTile
+                icon="headset-outline"
+                label="Support"
+                onPress={() => router.push('/support')}
+              />
+            )}
           </View>
 
           {/* Profile Details Form */}
@@ -173,7 +264,23 @@ export default function ProfileScreen() {
               AppShadows.xs,
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>Profile Details</Text>
+            <View style={styles.cardHeader}>
+              <Text style={[styles.cardTitle, { color: colors.text }]}>Profile Details</Text>
+              {isDirty ? (
+                <Pressable
+                  onPress={() => {
+                    reset({
+                      fullName: profile?.full_name ?? '',
+                      phone: profile?.phone ?? '',
+                    });
+                    setStatusMessage(null);
+                    setErrorMessage(null);
+                  }}
+                  accessibilityRole="button">
+                  <Text style={[styles.retryText, { color: colors.primary }]}>Reset</Text>
+                </Pressable>
+              ) : null}
+            </View>
 
             {profileError ? (
               <View
@@ -208,9 +315,17 @@ export default function ProfileScreen() {
                 <AppInput
                   label="Full Name"
                   leftIcon="person-outline"
+                  autoComplete="name"
+                  textContentType="name"
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => phoneInputRef.current?.focus()}
                   value={value}
                   onBlur={onBlur}
-                  onChangeText={onChange}
+                  onChangeText={(next) => {
+                    if (statusMessage) setStatusMessage(null);
+                    onChange(next);
+                  }}
                   error={errors.fullName?.message}
                 />
               )}
@@ -221,12 +336,22 @@ export default function ProfileScreen() {
               name="phone"
               render={({ field: { onChange, onBlur, value } }) => (
                 <AppInput
+                  ref={phoneInputRef}
                   label="Mobile Number"
                   leftIcon="call-outline"
+                  autoComplete="tel"
                   keyboardType="phone-pad"
+                  textContentType="telephoneNumber"
+                  returnKeyType="done"
+                  onSubmitEditing={() => {
+                    void handleSubmit(onSaveProfile)();
+                  }}
                   value={value}
                   onBlur={onBlur}
-                  onChangeText={onChange}
+                  onChangeText={(next) => {
+                    if (statusMessage) setStatusMessage(null);
+                    onChange(next);
+                  }}
                   error={errors.phone?.message}
                 />
               )}
@@ -320,6 +445,48 @@ export default function ProfileScreen() {
 
       <View
         style={[
+          styles.card,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <Text style={[styles.cardTitle, { color: colors.text }]}>Appearance</Text>
+        <View style={styles.themeRow}>
+          {THEME_OPTIONS.map((option) => {
+            const active = themePreference === option.value;
+            return (
+              <Pressable
+                key={option.value}
+                onPress={() => setThemePreference(option.value)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                style={({ pressed }) => [
+                  styles.themeChip,
+                  {
+                    backgroundColor: active ? colors.primarySoft : colors.surfaceElevated,
+                    borderColor: active ? colors.primary : colors.border,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}>
+                <Ionicons
+                  name={option.icon}
+                  size={15}
+                  color={active ? colors.primary : colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.themeChipText,
+                    { color: active ? colors.primary : colors.text },
+                  ]}>
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      <View
+        style={[
           styles.menuGroup,
           AppShadows.xs,
           { backgroundColor: colors.surface, borderColor: colors.border },
@@ -332,7 +499,7 @@ export default function ProfileScreen() {
         />
         <MenuRow
           icon="location-outline"
-          title="Saved Addresses"
+          title={savedAddresses.length > 0 ? `Saved Addresses (${savedAddresses.length})` : 'Saved Addresses'}
           subtitle={
             activeAddress
               ? `${activeAddress.label}: ${formatAddressSummary(activeAddress)}`
@@ -375,15 +542,85 @@ export default function ProfileScreen() {
       </View>
 
       {user ? (
-        <AppButton
-          title="Sign Out"
-          variant="outline"
-          leftIcon="log-out-outline"
-          loading={signingOut}
-          onPress={handleSignOut}
-        />
+        confirmingSignOut ? (
+          <View
+            style={[
+              styles.confirmSignOutCard,
+              { backgroundColor: colors.surface, borderColor: colors.danger },
+            ]}>
+            <Text style={[styles.confirmSignOutTitle, { color: colors.text }]}>
+              Sign out of Chef Warriors?
+            </Text>
+            <Text style={[styles.confirmSignOutSub, { color: colors.textSecondary }]}>
+              Your cart stays saved on this device.
+            </Text>
+            <View style={styles.confirmSignOutRow}>
+              <AppButton
+                title="Cancel"
+                variant="outline"
+                onPress={() => setConfirmingSignOut(false)}
+                style={styles.confirmBtn}
+              />
+              <AppButton
+                title="Confirm Sign Out"
+                variant="primary"
+                loading={signingOut}
+                onPress={() => {
+                  setConfirmingSignOut(false);
+                  void handleSignOut();
+                }}
+                style={styles.confirmBtn}
+              />
+            </View>
+          </View>
+        ) : (
+          <AppButton
+            title="Sign Out"
+            variant="outline"
+            leftIcon="log-out-outline"
+            loading={signingOut}
+            onPress={() => setConfirmingSignOut(true)}
+          />
+        )
       ) : null}
+
+      <Text style={[styles.versionFooter, { color: colors.textMuted }]}>
+        Chef Warriors • v{appVersion}
+      </Text>
     </ScreenContainer>
+  );
+}
+
+function QuickActionTile({
+  icon,
+  label,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  onPress: () => void;
+}) {
+  const { colors } = useAppTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      style={({ pressed }) => [
+        styles.quickTile,
+        AppShadows.xs,
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+          opacity: pressed ? 0.8 : 1,
+        },
+      ]}>
+      <View style={[styles.quickTileIcon, { backgroundColor: colors.primarySoft }]}>
+        <Ionicons name={icon} size={18} color={colors.primary} />
+      </View>
+      <Text style={[styles.quickTileLabel, { color: colors.text }]} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -462,9 +699,99 @@ const styles = StyleSheet.create({
   emailText: {
     ...AppTypography.bodySmall,
   },
-  rolePillWrap: {
-    alignSelf: 'flex-start',
+  identityBadgesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
     marginTop: 4,
+  },
+  activeOrderBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: AppSpacing.md,
+    padding: AppSpacing.md + 2,
+    borderRadius: AppRadius.xl,
+    borderWidth: 1,
+  },
+  activeOrderCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  activeOrderTitle: {
+    ...AppTypography.bodySmall,
+    fontWeight: '700',
+  },
+  activeOrderSub: {
+    ...AppTypography.caption,
+  },
+  quickActionsRow: {
+    flexDirection: 'row',
+    gap: AppSpacing.sm,
+  },
+  quickTile: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: AppSpacing.md,
+    paddingHorizontal: AppSpacing.xs,
+    borderRadius: AppRadius.xl,
+    borderWidth: 1,
+  },
+  quickTileIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: AppRadius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickTileLabel: {
+    ...AppTypography.caption,
+    fontWeight: '700',
+  },
+  themeRow: {
+    flexDirection: 'row',
+    gap: AppSpacing.sm,
+  },
+  themeChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: AppSpacing.sm + 2,
+    borderRadius: AppRadius.pill,
+    borderWidth: 1,
+  },
+  themeChipText: {
+    ...AppTypography.caption,
+    fontWeight: '700',
+  },
+  confirmSignOutCard: {
+    padding: AppSpacing.lg,
+    borderRadius: AppRadius.xl,
+    borderWidth: 1,
+    gap: AppSpacing.sm,
+  },
+  confirmSignOutTitle: {
+    ...AppTypography.title,
+  },
+  confirmSignOutSub: {
+    ...AppTypography.caption,
+  },
+  confirmSignOutRow: {
+    flexDirection: 'row',
+    gap: AppSpacing.sm,
+    marginTop: AppSpacing.xs,
+  },
+  confirmBtn: {
+    flex: 1,
+  },
+  versionFooter: {
+    ...AppTypography.caption,
+    textAlign: 'center',
+    marginTop: AppSpacing.xs,
   },
   guestCard: {
     padding: AppSpacing.lg,

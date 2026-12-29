@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
@@ -11,7 +11,9 @@ import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
 import { calculateCartItemLineTotalPaise, formatPaise } from '@/lib/money';
+import { getRestaurantOpenStatus } from '@/services/menuService';
 import { selectCartCount, selectCartSubtotalPaise, useCartStore } from '@/store/cartStore';
+import { useUiStore } from '@/store/uiStore';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { useResponsive } from '@/theme/useResponsive';
@@ -20,7 +22,12 @@ export default function CartScreen() {
   const { colors } = useAppTheme();
   const { isCompactPhone, horizontalPadding } = useResponsive();
   const settingsQuery = useRestaurantSettingsQuery();
-  const currency = settingsQuery.data?.currency ?? 'INR';
+  const settings = settingsQuery.data ?? null;
+  const currency = settings?.currency ?? 'INR';
+  const [confirmingClear, setConfirmingClear] = useState(false);
+
+  const appliedCouponCode = useUiStore((s) => s.appliedCouponCode);
+  const setAppliedCouponCode = useUiStore((s) => s.setAppliedCouponCode);
 
   const items = useCartStore((s) => s.items);
   const hasHydrated = useCartStore((s) => s.hasHydrated);
@@ -31,6 +38,11 @@ export default function CartScreen() {
 
   const totalCount = selectCartCount(items);
   const subtotalPaise = selectCartSubtotalPaise(items);
+
+  const openStatus = useMemo(() => {
+    if (!settings || typeof settings.accepting_orders !== 'boolean') return null;
+    return getRestaurantOpenStatus(settings);
+  }, [settings]);
 
   if (!hasHydrated) {
     return (
@@ -112,18 +124,123 @@ export default function CartScreen() {
           </Text>
         </View>
 
-        <Pressable
-          onPress={clearCart}
-          accessibilityRole="button"
-          accessibilityLabel="Clear Cart"
-          style={({ pressed }) => [
-            styles.clearPill,
-            { backgroundColor: colors.dangerSoft, opacity: pressed ? 0.75 : 1 },
-          ]}>
-          <Ionicons name="trash-outline" size={14} color={colors.danger} />
-          <Text style={[styles.clearText, { color: colors.danger }]}>Clear Cart</Text>
-        </Pressable>
+        {confirmingClear ? (
+          <View style={styles.confirmClearRow}>
+            <Pressable
+              onPress={() => setConfirmingClear(false)}
+              accessibilityRole="button"
+              style={[styles.cancelClearPill, { borderColor: colors.borderStrong }]}>
+              <Text style={[styles.cancelClearText, { color: colors.textSecondary }]}>Cancel</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setConfirmingClear(false);
+                clearCart();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm Clear Cart"
+              style={[styles.clearPill, { backgroundColor: colors.danger }]}>
+              <Text style={[styles.clearText, { color: '#FFFFFF' }]}>Confirm</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            onPress={() => setConfirmingClear(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Clear Cart"
+            style={({ pressed }) => [
+              styles.clearPill,
+              { backgroundColor: colors.dangerSoft, opacity: pressed ? 0.75 : 1 },
+            ]}>
+            <Ionicons name="trash-outline" size={14} color={colors.danger} />
+            <Text style={[styles.clearText, { color: colors.danger }]}>Clear Cart</Text>
+          </Pressable>
+        )}
       </View>
+
+      {openStatus && !openStatus.isOpen ? (
+        <View
+          style={[
+            styles.warningBanner,
+            { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
+          ]}>
+          <Ionicons name="time-outline" size={18} color={colors.danger} />
+          <Text style={[styles.warningText, { color: colors.danger }]}>
+            Kitchen status: {openStatus.label}. Ordering may be paused until opening hours.
+          </Text>
+        </View>
+      ) : null}
+
+      {settings?.min_order_paise && subtotalPaise < settings.min_order_paise ? (
+        <View
+          style={[
+            styles.progressCard,
+            { backgroundColor: colors.warningSoft, borderColor: colors.warning },
+          ]}>
+          <View style={styles.progressTop}>
+            <Ionicons name="information-circle" size={16} color={colors.warning} />
+            <Text style={[styles.progressText, { color: colors.text }]}>
+              Add {formatPaise(settings.min_order_paise - subtotalPaise, currency)} more to meet the{' '}
+              {formatPaise(settings.min_order_paise, currency)} minimum order
+            </Text>
+            <Pressable onPress={() => router.replace('/(tabs)/search')} accessibilityRole="button">
+              <Text style={[styles.retryLink, { color: colors.primary }]}>Add</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : settings?.free_delivery_above_paise && settings.base_delivery_fee_paise > 0 ? (
+        <View
+          style={[
+            styles.progressCard,
+            {
+              backgroundColor:
+                subtotalPaise >= settings.free_delivery_above_paise
+                  ? colors.successSoft
+                  : colors.primarySoft,
+              borderColor:
+                subtotalPaise >= settings.free_delivery_above_paise
+                  ? colors.success
+                  : colors.primaryBorder,
+            },
+          ]}>
+          <View style={styles.progressTop}>
+            <Ionicons
+              name={
+                subtotalPaise >= settings.free_delivery_above_paise
+                  ? 'checkmark-circle'
+                  : 'bicycle-outline'
+              }
+              size={16}
+              color={
+                subtotalPaise >= settings.free_delivery_above_paise
+                  ? colors.success
+                  : colors.primary
+              }
+            />
+            <Text style={[styles.progressText, { color: colors.text }]}>
+              {subtotalPaise >= settings.free_delivery_above_paise
+                ? 'You unlocked Free Delivery!'
+                : `Add ${formatPaise(settings.free_delivery_above_paise - subtotalPaise, currency)} more to unlock Free Delivery`}
+            </Text>
+          </View>
+          {subtotalPaise < settings.free_delivery_above_paise ? (
+            <View style={[styles.progressTrack, { backgroundColor: colors.surface }]}>
+              <View
+                style={[
+                  styles.progressFill,
+                  {
+                    backgroundColor: colors.primary,
+                    width: `${Math.min(
+                      100,
+                      Math.round((subtotalPaise / settings.free_delivery_above_paise) * 100),
+                    )}%`,
+                  },
+                ]}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
       {settingsQuery.isError ? (
         <View
@@ -159,35 +276,52 @@ export default function CartScreen() {
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
               <View style={styles.itemBodyRow}>
-                {item.imageUrl ? (
-                  <Image
-                    source={{ uri: item.imageUrl }}
-                    style={[styles.thumb, { width: thumbSize, height: thumbSize }]}
-                    contentFit="cover"
-                  />
-                ) : (
-                  <View
-                    style={[
-                      styles.thumbPlaceholder,
-                      {
-                        width: thumbSize,
-                        height: thumbSize,
-                        backgroundColor: colors.surfaceTint,
-                        borderColor: colors.border,
-                      },
-                    ]}>
-                    <Ionicons name="restaurant" size={isCompactPhone ? 20 : 24} color={colors.primary} />
-                  </View>
-                )}
+                <Pressable
+                  onPress={() =>
+                    router.push({
+                      pathname: '/product/[id]',
+                      params: { id: item.productId, editKey: item.key },
+                    })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${item.productName}`}>
+                  {item.imageUrl ? (
+                    <Image
+                      source={{ uri: item.imageUrl }}
+                      style={[styles.thumb, { width: thumbSize, height: thumbSize }]}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        styles.thumbPlaceholder,
+                        {
+                          width: thumbSize,
+                          height: thumbSize,
+                          backgroundColor: colors.surfaceTint,
+                          borderColor: colors.border,
+                        },
+                      ]}>
+                      <Ionicons name="restaurant" size={isCompactPhone ? 20 : 24} color={colors.primary} />
+                    </View>
+                  )}
+                </Pressable>
 
                 <View style={styles.itemInfo}>
                   <View style={styles.itemHeader}>
-                    <View style={styles.itemTitleRow}>
+                    <Pressable
+                      onPress={() =>
+                        router.push({
+                          pathname: '/product/[id]',
+                          params: { id: item.productId, editKey: item.key },
+                        })
+                      }
+                      style={styles.itemTitleRow}>
                       <DietaryBadge label={item.dietaryLabel} size="sm" />
                       <Text style={[styles.itemName, { color: colors.text }]} numberOfLines={2}>
                         {item.productName}
                       </Text>
-                    </View>
+                    </Pressable>
                     <Pressable
                       onPress={() => removeItem(item.key)}
                       hitSlop={8}
@@ -278,6 +412,25 @@ export default function CartScreen() {
             {formatPaise(subtotalPaise, currency)}
           </Text>
         </View>
+        {appliedCouponCode ? (
+          <View
+            style={[
+              styles.promoAppliedRow,
+              { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+            ]}>
+            <Ionicons name="pricetag" size={14} color={colors.primary} />
+            <Text style={[styles.promoAppliedText, { color: colors.text }]}>
+              Promo selected: <Text style={{ fontWeight: '800' }}>{appliedCouponCode}</Text> (verified at checkout)
+            </Text>
+            <Pressable
+              onPress={() => setAppliedCouponCode(null)}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Remove selected promo code">
+              <Ionicons name="close-circle" size={16} color={colors.primary} />
+            </Pressable>
+          </View>
+        ) : null}
         <View style={[styles.noteBanner, { backgroundColor: colors.surfaceTint }]}>
           <Ionicons name="shield-checkmark-outline" size={16} color={colors.primary} />
           <Text style={[styles.serverNote, { color: colors.textSecondary }]}>
@@ -327,6 +480,59 @@ const styles = StyleSheet.create({
   clearText: {
     ...AppTypography.caption,
     fontWeight: '700',
+  },
+  confirmClearRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.xs + 2,
+  },
+  cancelClearPill: {
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 5,
+    borderRadius: AppRadius.pill,
+    borderWidth: 1,
+  },
+  cancelClearText: {
+    ...AppTypography.caption,
+    fontWeight: '700',
+  },
+  progressCard: {
+    padding: AppSpacing.md,
+    borderRadius: AppRadius.lg,
+    borderWidth: 1,
+    gap: AppSpacing.xs + 2,
+  },
+  progressTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+  },
+  progressText: {
+    ...AppTypography.caption,
+    fontWeight: '600',
+    flex: 1,
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: AppRadius.pill,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: AppRadius.pill,
+  },
+  promoAppliedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+    padding: AppSpacing.sm + 2,
+    borderRadius: AppRadius.md,
+    borderWidth: 1,
+  },
+  promoAppliedText: {
+    ...AppTypography.caption,
+    fontWeight: '500',
+    flex: 1,
   },
   warningBanner: {
     flexDirection: 'row',

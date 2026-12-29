@@ -2,12 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Image } from 'expo-image';
 import { Link, router, useLocalSearchParams, type Href } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
-import { AppInput } from '@/components/ui/AppInput';
+import { AppInput, type AppInputRef } from '@/components/ui/AppInput';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ConfigNoticeBanner } from '@/components/ui/StateViews';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -18,6 +18,7 @@ import {
   sanitizeRedirectPath,
   signInWithEmail,
 } from '@/services/authService';
+import { selectCartCount, useCartStore } from '@/store/cartStore';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { useResponsive } from '@/theme/useResponsive';
@@ -26,15 +27,36 @@ const LOGIN_HERO_IMAGE = require('../../../assets/images/login-hero.jpg');
 
 type AltAuthNotice = 'google' | 'phone' | null;
 
+function readInitialWebAuthNotice(): { error: string | null; info: string | null } {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return { error: null, info: null };
+  }
+  const hashPart = window.location.hash ? window.location.hash.slice(1) : '';
+  const queryPart = window.location.search ? window.location.search.slice(1) : '';
+  const params = new URLSearchParams(hashPart || queryPart);
+  const errDesc = params.get('error_description') || params.get('error');
+  if (errDesc) {
+    return { error: errDesc.replace(/\+/g, ' '), info: null };
+  }
+  if (params.get('type') === 'signup') {
+    return { error: null, info: 'Email verified! Signing you in...' };
+  }
+  return { error: null, info: null };
+}
+
 export default function SignInScreen() {
   const { colors, isDark } = useAppTheme();
   const { isCompactPhone, isLandscape, horizontalPadding } = useResponsive();
-  const { isConfigured } = useAuth();
+  const { isConfigured, session, user, isLoading, isPasswordRecovery } = useAuth();
   const { redirect } = useLocalSearchParams<{ redirect?: string }>();
-  const [serverError, setServerError] = useState<string | null>(null);
+  const cartItems = useCartStore((s) => s.items);
+  const cartCount = selectCartCount(cartItems);
+  const passwordInputRef = useRef<AppInputRef>(null);
+  const [serverError, setServerError] = useState<string | null>(() => readInitialWebAuthNotice().error);
   const [needsConfirmationEmail, setNeedsConfirmationEmail] = useState<string | null>(null);
-  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [resendMessage, setResendMessage] = useState<string | null>(() => readInitialWebAuthNotice().info);
   const [resending, setResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [altAuthNotice, setAltAuthNotice] = useState<AltAuthNotice>(null);
 
   const {
@@ -48,6 +70,18 @@ export default function SignInScreen() {
 
   const safeTarget = sanitizeRedirectPath(redirect);
   const pageBg = isDark ? colors.background : '#FCF7F0';
+
+  useEffect(() => {
+    if (!isLoading && session && user && !isPasswordRecovery) {
+      router.replace(safeTarget as Href);
+    }
+  }, [isLoading, isPasswordRecovery, safeTarget, session, user]);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   const onSubmit = async (values: SignInFormValues) => {
     setServerError(null);
@@ -67,12 +101,13 @@ export default function SignInScreen() {
   };
 
   const handleResendConfirmation = async () => {
-    if (!needsConfirmationEmail) return;
+    if (!needsConfirmationEmail || resendCooldown > 0) return;
     setResending(true);
     setResendMessage(null);
     try {
       await resendSignUpConfirmation(needsConfirmationEmail);
       setResendMessage(`Confirmation email sent to ${needsConfirmationEmail}.`);
+      setResendCooldown(60);
     } catch (err) {
       setServerError(mapAuthErrorMessage(err, 'Unable to resend confirmation email.'));
     } finally {
@@ -113,12 +148,13 @@ export default function SignInScreen() {
         <Text style={[styles.topTitle, { color: colors.text }]}>Sign In</Text>
       </View>
 
-      {/* Illustrated Chef Warriors Culinary Banner */}
+        {/* Illustrated Chef Warriors Culinary Banner */}
       <View style={[styles.heroBannerWrap, isDark ? styles.heroBannerDark : null]}>
         <Image
           source={LOGIN_HERO_IMAGE}
           style={[
             styles.heroBannerImg,
+            isCompactPhone ? styles.heroBannerCompact : null,
             isLandscape ? styles.heroBannerLandscape : null,
           ]}
           contentFit="cover"
@@ -133,8 +169,22 @@ export default function SignInScreen() {
         <View style={styles.welcomeBlock}>
           <Text style={[styles.welcomeTitle, { color: colors.text }]}>Welcome back!</Text>
           <Text style={[styles.welcomeSub, { color: colors.textSecondary }]}>
-            Sign in to order your favorite meals and track live delivery.
+            {safeTarget === '/checkout'
+              ? 'Sign in to complete your order and track live delivery.'
+              : 'Sign in to order your favorite meals and track live delivery.'}
           </Text>
+          {cartCount > 0 ? (
+            <View
+              style={[
+                styles.cartBadge,
+                { backgroundColor: colors.primarySoft, borderColor: colors.borderStrong },
+              ]}>
+              <Ionicons name="bag-check-outline" size={14} color={colors.primary} />
+              <Text style={[styles.cartBadgeText, { color: colors.text }]}>
+                {cartCount} {cartCount === 1 ? 'item' : 'items'} saved in your cart
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         {serverError ? (
@@ -161,9 +211,14 @@ export default function SignInScreen() {
 
         {needsConfirmationEmail ? (
           <AppButton
-            title="Resend Confirmation Email"
+            title={
+              resendCooldown > 0
+                ? `Resend Confirmation Email (${resendCooldown}s)`
+                : 'Resend Confirmation Email'
+            }
             variant="secondary"
             loading={resending}
+            disabled={resendCooldown > 0}
             onPress={handleResendConfirmation}
             style={styles.pillBtn}
           />
@@ -180,8 +235,12 @@ export default function SignInScreen() {
                 placeholder="you@example.com"
                 leftIcon="mail-outline"
                 autoCapitalize="none"
+                autoComplete="email"
                 keyboardType="email-address"
                 textContentType="emailAddress"
+                returnKeyType="next"
+                blurOnSubmit={false}
+                onSubmitEditing={() => passwordInputRef.current?.focus()}
                 value={value}
                 onBlur={onBlur}
                 onChangeText={onChange}
@@ -195,11 +254,17 @@ export default function SignInScreen() {
             name="password"
             render={({ field: { onChange, onBlur, value } }) => (
               <AppInput
+                ref={passwordInputRef}
                 label="Password"
                 placeholder="Enter your password"
                 leftIcon="lock-closed-outline"
                 showPasswordToggle
+                autoComplete="current-password"
                 textContentType="password"
+                returnKeyType="done"
+                onSubmitEditing={() => {
+                  void handleSubmit(onSubmit)();
+                }}
                 value={value}
                 onBlur={onBlur}
                 onChangeText={onChange}
@@ -243,13 +308,16 @@ export default function SignInScreen() {
               {
                 backgroundColor: colors.surface,
                 borderColor: altAuthNotice === 'google' ? colors.primary : colors.borderStrong,
-                opacity: pressed ? 0.85 : 1,
+                opacity: pressed ? 0.85 : 0.82,
               },
             ]}>
             <View style={styles.googleBadge}>
               <Text style={styles.googleG}>G</Text>
             </View>
             <Text style={[styles.altPillText, { color: colors.text }]}>Google</Text>
+            <View style={[styles.soonTag, { backgroundColor: colors.surfaceMuted }]}>
+              <Text style={[styles.soonTagText, { color: colors.textMuted }]}>Soon</Text>
+            </View>
           </Pressable>
 
           <Pressable
@@ -262,11 +330,14 @@ export default function SignInScreen() {
               {
                 backgroundColor: colors.surface,
                 borderColor: altAuthNotice === 'phone' ? colors.primary : colors.borderStrong,
-                opacity: pressed ? 0.85 : 1,
+                opacity: pressed ? 0.85 : 0.82,
               },
             ]}>
             <Ionicons name="phone-portrait-outline" size={17} color={colors.text} />
             <Text style={[styles.altPillText, { color: colors.text }]}>Phone Number</Text>
+            <View style={[styles.soonTag, { backgroundColor: colors.surfaceMuted }]}>
+              <Text style={[styles.soonTagText, { color: colors.textMuted }]}>Soon</Text>
+            </View>
           </Pressable>
         </View>
 
@@ -339,9 +410,13 @@ const styles = StyleSheet.create({
   heroBannerImg: {
     width: '100%',
     aspectRatio: 16 / 9,
+    maxHeight: 190,
+  },
+  heroBannerCompact: {
+    maxHeight: 150,
   },
   heroBannerLandscape: {
-    maxHeight: 160,
+    maxHeight: 150,
   },
   mainColumn: {
     paddingHorizontal: AppSpacing.xl,
@@ -362,6 +437,20 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     maxWidth: 300,
     lineHeight: 21,
+  },
+  cartBadge: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 5,
+    borderRadius: AppRadius.pill,
+    borderWidth: 1,
+  },
+  cartBadgeText: {
+    ...AppTypography.caption,
+    fontWeight: '600',
   },
   form: {
     gap: AppSpacing.md,
@@ -434,6 +523,16 @@ const styles = StyleSheet.create({
   altPillText: {
     ...AppTypography.bodySmall,
     fontWeight: '700',
+  },
+  soonTag: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: AppRadius.pill,
+  },
+  soonTagText: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   infoBanner: {
     flexDirection: 'row',

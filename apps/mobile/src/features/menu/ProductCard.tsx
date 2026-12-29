@@ -17,6 +17,7 @@ interface ProductCardProps {
   currency?: string;
   onPress: () => void;
   inCartQuantity?: number;
+  totalCartQuantity?: number;
   onQuickAdd?: () => void;
   onIncrement?: () => void;
   onDecrement?: () => void;
@@ -28,6 +29,7 @@ export function ProductCard({
   currency = 'INR',
   onPress,
   inCartQuantity = 0,
+  totalCartQuantity,
   onQuickAdd,
   onIncrement,
   onDecrement,
@@ -43,6 +45,7 @@ export function ProductCard({
     : 0;
   const imageUri = product.images?.[0];
   const requiresCustomization = productRequiresCustomization(product);
+  const customCartCount = totalCartQuantity ?? inCartQuantity;
   const showStepper =
     product.is_available && !requiresCustomization && inCartQuantity > 0 && onIncrement && onDecrement;
 
@@ -76,6 +79,14 @@ export function ProductCard({
           {!product.is_available ? (
             <View style={[styles.badge, { backgroundColor: colors.dangerSoft }]}>
               <Text style={[styles.badgeText, { color: colors.danger }]}>Sold Out</Text>
+            </View>
+          ) : null}
+          {product.is_available && requiresCustomization && customCartCount > 0 ? (
+            <View style={[styles.badge, { backgroundColor: colors.successSoft }]}>
+              <Ionicons name="bag-check" size={11} color={colors.success} />
+              <Text style={[styles.badgeText, { color: colors.success }]}>
+                {customCartCount} in cart
+              </Text>
             </View>
           ) : null}
         </View>

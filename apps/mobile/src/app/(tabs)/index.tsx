@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useQuery } from '@tanstack/react-query';
+import { type InfiniteData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
@@ -35,8 +35,10 @@ import {
   usePublicOffersQuery,
   useRestaurantSettingsQuery,
 } from '@/features/menu/hooks';
+import { ORDER_STATUS_META, isOrderActive } from '@/features/orders/orderStatus';
 import { formatPaise, getEffectiveProductPricePaise } from '@/lib/money';
 import { fetchAddresses, resolveActiveAddress } from '@/services/addressService';
+import { resolveDeliveryEligibilityAndZoneFee } from '@/services/checkoutService';
 import {
   getRestaurantOpenStatus,
   getTodayHoursSummary,
@@ -47,7 +49,7 @@ import { useUiStore } from '@/store/uiStore';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { useResponsive } from '@/theme/useResponsive';
-import type { Product } from '@/types/database';
+import type { Order, Product } from '@/types/database';
 
 const CATEGORY_ICONS: (keyof typeof Ionicons.glyphMap)[] = [
   'flame-outline',
@@ -59,6 +61,7 @@ const CATEGORY_ICONS: (keyof typeof Ionicons.glyphMap)[] = [
 
 export default function HomeScreen() {
   const { colors } = useAppTheme();
+  const qc = useQueryClient();
   const {
     horizontalPadding,
     gridColumns,
@@ -70,6 +73,7 @@ export default function HomeScreen() {
   const { isConfigured, user } = useAuth();
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [vegOnly, setVegOnly] = useState(false);
+  const [offersOnly, setOffersOnly] = useState(false);
 
   const selectedAddressId = useUiStore((s) => s.selectedAddressId);
   const appliedCouponCode = useUiStore((s) => s.appliedCouponCode);
@@ -100,31 +104,68 @@ export default function HomeScreen() {
     () => resolveActiveAddress(addressesQuery.data ?? [], selectedAddressId),
     [addressesQuery.data, selectedAddressId],
   );
+  const deliveryCheck = useMemo(() => {
+    if (!settings || !activeAddress) return null;
+    return resolveDeliveryEligibilityAndZoneFee({ settings, address: activeAddress });
+  }, [activeAddress, settings]);
+
+  const cachedOrdersData = user?.id
+    ? qc.getQueryData<InfiniteData<{ orders: Order[]; hasMore: boolean }>>(['orders', user.id])
+    : undefined;
+  const activeOrder = useMemo(() => {
+    const allOrders = cachedOrdersData?.pages.flatMap((page) => page.orders) ?? [];
+    return allOrders.find((order) => isOrderActive(order.status)) ?? null;
+  }, [cachedOrdersData]);
 
   const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
-  const featuredProducts = featuredQuery.data ?? [];
   const offers = offersQuery.data ?? [];
 
-  const products = useMemo(() => {
-    const raw = productsQuery.data ?? [];
-    if (!vegOnly) return raw;
-    return raw.filter((p) => p.dietary_label === 'veg' || p.dietary_label === 'vegan');
-  }, [productsQuery.data, vegOnly]);
+  const matchesQuickFilters = (p: Product) => {
+    if (vegOnly && p.dietary_label !== 'veg' && p.dietary_label !== 'vegan') {
+      return false;
+    }
+    if (offersOnly && !(p.offer_price_paise !== null && p.offer_price_paise < p.price_paise)) {
+      return false;
+    }
+    return true;
+  };
+
+  const featuredProducts = useMemo(
+    () => (featuredQuery.data ?? []).filter(matchesQuickFilters),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [featuredQuery.data, vegOnly, offersOnly],
+  );
+
+  const products = useMemo(
+    () => (productsQuery.data ?? []).filter(matchesQuickFilters),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [productsQuery.data, vegOnly, offersOnly],
+  );
+
+  const hasOfferDishes = useMemo(
+    () =>
+      (productsQuery.data ?? []).some(
+        (p) => p.offer_price_paise !== null && p.offer_price_paise < p.price_paise,
+      ),
+    [productsQuery.data],
+  );
 
   const selectedCategory = useMemo(
     () => categories.find((c) => c.id === selectedCategoryId) ?? null,
     [categories, selectedCategoryId],
   );
 
-  // Quick-add helper for simple products (no variants)
-  const simpleCartItemByProductId = useMemo(() => {
-    const map = new Map<string, { key: string; quantity: number }>();
+  // Quick-add helper for simple products + total quantity badge for customisable items
+  const { simpleCartItemByProductId, totalCartQtyByProductId } = useMemo(() => {
+    const simpleMap = new Map<string, { key: string; quantity: number }>();
+    const totalMap = new Map<string, number>();
     for (const item of items) {
+      totalMap.set(item.productId, (totalMap.get(item.productId) ?? 0) + item.quantity);
       if (!item.variantId && item.addons.length === 0 && !item.specialInstructions) {
-        map.set(item.productId, { key: item.key, quantity: item.quantity });
+        simpleMap.set(item.productId, { key: item.key, quantity: item.quantity });
       }
     }
-    return map;
+    return { simpleCartItemByProductId: simpleMap, totalCartQtyByProductId: totalMap };
   }, [items]);
 
   const handleQuickAddOrOpen = (product: Product) => {
@@ -272,6 +313,46 @@ export default function HomeScreen() {
               </Pressable>
             </View>
 
+            {/* 1b. Delivery Zone Warning (when selected address is outside delivery area) */}
+            {deliveryCheck && !deliveryCheck.deliveryEligible ? (
+              <Pressable
+                onPress={() => router.push({ pathname: '/address', params: { selectMode: '1' } })}
+                accessibilityRole="button"
+                style={[
+                  styles.deliveryAlertStrip,
+                  { backgroundColor: colors.warningSoft, borderColor: colors.warning },
+                ]}>
+                <Ionicons name="warning-outline" size={16} color={colors.warning} />
+                <Text style={[styles.deliveryAlertText, { color: colors.text }]} numberOfLines={2}>
+                  {deliveryCheck.deliveryEligibilityMessage}
+                </Text>
+                <Text style={[styles.deliveryAlertAction, { color: colors.primary }]}>Change</Text>
+              </Pressable>
+            ) : null}
+
+            {/* 1c. Live Active Order Strip (from cached orders when present) */}
+            {activeOrder ? (
+              <Pressable
+                onPress={() =>
+                  router.push({ pathname: '/tracking/[id]', params: { id: activeOrder.id } })
+                }
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.activeOrderStrip,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primary,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}>
+                <View style={styles.activeOrderDot} />
+                <Text style={[styles.activeOrderStripText, { color: colors.text }]} numberOfLines={1}>
+                  Order #{activeOrder.order_number} • {ORDER_STATUS_META[activeOrder.status].label}
+                </Text>
+                <Text style={[styles.deliveryAlertAction, { color: colors.primary }]}>Track</Text>
+              </Pressable>
+            ) : null}
+
             {/* 2. Search Bar Shortcut */}
             <Pressable
               onPress={() => router.push('/(tabs)/search')}
@@ -294,6 +375,77 @@ export default function HomeScreen() {
                 <Ionicons name="options-outline" size={15} color={colors.textSecondary} />
               </View>
             </Pressable>
+
+            {/* 2b. Quick Dietary & Offers Filter Bar */}
+            <View style={styles.quickFilterBar}>
+              <Pressable
+                onPress={() => setVegOnly((prev) => !prev)}
+                accessibilityRole="button"
+                accessibilityLabel="Filter veg dishes"
+                style={[
+                  styles.vegTogglePill,
+                  {
+                    backgroundColor: vegOnly ? colors.successSoft : colors.surface,
+                    borderColor: vegOnly ? colors.veg : colors.borderStrong,
+                  },
+                ]}>
+                <DietaryBadge label="veg" size="sm" />
+                <Text
+                  style={[
+                    styles.vegToggleText,
+                    { color: vegOnly ? colors.veg : colors.textSecondary },
+                  ]}>
+                  Veg Only
+                </Text>
+              </Pressable>
+
+              {hasOfferDishes || offersOnly ? (
+                <Pressable
+                  onPress={() => setOffersOnly((prev) => !prev)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Filter offers"
+                  style={[
+                    styles.vegTogglePill,
+                    {
+                      backgroundColor: offersOnly ? colors.primarySoft : colors.surface,
+                      borderColor: offersOnly ? colors.primary : colors.borderStrong,
+                    },
+                  ]}>
+                  <Ionicons
+                    name="pricetag-outline"
+                    size={13}
+                    color={offersOnly ? colors.primary : colors.textSecondary}
+                  />
+                  <Text
+                    style={[
+                      styles.vegToggleText,
+                      { color: offersOnly ? colors.primary : colors.textSecondary },
+                    ]}>
+                    Offers
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {vegOnly || offersOnly || selectedCategoryId ? (
+                <Pressable
+                  onPress={() => {
+                    setVegOnly(false);
+                    setOffersOnly(false);
+                    setSelectedCategoryId(null);
+                  }}
+                  accessibilityRole="button"
+                  style={[
+                    styles.vegTogglePill,
+                    {
+                      backgroundColor: colors.surfaceMuted,
+                      borderColor: colors.border,
+                    },
+                  ]}>
+                  <Ionicons name="close" size={13} color={colors.textSecondary} />
+                  <Text style={[styles.vegToggleText, { color: colors.textSecondary }]}>Clear</Text>
+                </Pressable>
+              ) : null}
+            </View>
 
             {/* 3. Elegant Restaurant Brand Card */}
             <View
@@ -381,11 +533,18 @@ export default function HomeScreen() {
                   <View style={[styles.deliveryRibbon, { backgroundColor: colors.surfaceTint }]}>
                     <Ionicons name="bicycle-outline" size={16} color={colors.primary} />
                     <Text style={[styles.deliveryRibbonText, { color: colors.textSecondary }]}>
-                      {settings.base_delivery_fee_paise === 0
-                        ? 'Free delivery on all orders'
-                        : settings.free_delivery_above_paise
-                          ? `Delivery ${formatPaise(settings.base_delivery_fee_paise, currency)} • Free above ${formatPaise(settings.free_delivery_above_paise, currency)}`
-                          : `Delivery ${formatPaise(settings.base_delivery_fee_paise, currency)}`}
+                      {(() => {
+                        const effectiveFee =
+                          deliveryCheck?.deliveryEligible &&
+                          deliveryCheck.zoneDeliveryFeePaise !== null
+                            ? deliveryCheck.zoneDeliveryFeePaise
+                            : settings.base_delivery_fee_paise;
+                        if (effectiveFee === 0) return 'Free delivery on all orders';
+                        if (settings.free_delivery_above_paise) {
+                          return `Delivery ${formatPaise(effectiveFee, currency)} • Free above ${formatPaise(settings.free_delivery_above_paise, currency)}`;
+                        }
+                        return `Delivery ${formatPaise(effectiveFee, currency)}`;
+                      })()}
                       {todayHours ? ` • ${todayHours}` : ''}
                     </Text>
                   </View>
@@ -400,65 +559,115 @@ export default function HomeScreen() {
                   overline="OFFERS FOR YOU"
                   title="Deals & Promo Codes"
                 />
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={styles.horizontalScroll}
-                  contentContainerStyle={styles.offersRow}>
-                  {offers.map((offer, idx) => {
+                {offers.length === 1 ? (
+                  (() => {
+                    const offer = offers[0];
                     const isApplied = appliedCouponCode === offer.code;
-                    const isDarkCard = idx % 2 === 0;
-                    const cardBg = isDarkCard ? colors.darkSurface : colors.primarySoft;
-                    const titleColor = isDarkCard ? '#FFFFFF' : colors.text;
-                    const subColor = isDarkCard ? 'rgba(255,255,255,0.72)' : colors.textSecondary;
-                    const codeBg = isDarkCard ? colors.primary : colors.surface;
-                    const codeColor = isDarkCard ? '#FFFFFF' : colors.primary;
-
                     return (
                       <Pressable
                         key={offer.id}
-                        onPress={() =>
-                          setAppliedCouponCode(isApplied ? null : offer.code)
-                        }
+                        onPress={() => setAppliedCouponCode(isApplied ? null : offer.code)}
                         accessibilityRole="button"
                         accessibilityLabel={`Promo code ${offer.code}`}
                         style={({ pressed }) => [
                           styles.offerCard,
+                          styles.offerCardFull,
                           AppShadows.sm,
                           {
-                            width: offerCardWidth,
-                            backgroundColor: cardBg,
+                            backgroundColor: colors.darkSurface,
                             borderColor: isApplied ? colors.primary : colors.border,
                             opacity: pressed ? 0.92 : 1,
                           },
                         ]}>
                         <View style={styles.offerTop}>
-                          <View style={[styles.offerCodeBadge, { backgroundColor: codeBg }]}>
-                            <Ionicons name="pricetag" size={11} color={codeColor} />
-                            <Text style={[styles.offerCodeText, { color: codeColor }]}>
+                          <View style={[styles.offerCodeBadge, { backgroundColor: colors.primary }]}>
+                            <Ionicons name="pricetag" size={11} color="#FFFFFF" />
+                            <Text style={[styles.offerCodeText, { color: '#FFFFFF' }]}>
                               {offer.code}
                             </Text>
                           </View>
                           <Text
                             style={[
                               styles.offerApplyHint,
-                              { color: isApplied ? colors.success : codeColor },
+                              { color: isApplied ? colors.success : colors.primary },
                             ]}>
                             {isApplied ? 'Applied ✓' : 'Tap to apply'}
                           </Text>
                         </View>
-                        <Text style={[styles.offerTitle, { color: titleColor }]} numberOfLines={2}>
+                        <Text style={[styles.offerTitle, { color: '#FFFFFF' }]} numberOfLines={2}>
                           {offer.title}
                         </Text>
                         {offer.min_order_paise > 0 ? (
-                          <Text style={[styles.offerMin, { color: subColor }]} numberOfLines={1}>
+                          <Text
+                            style={[styles.offerMin, { color: 'rgba(255,255,255,0.72)' }]}
+                            numberOfLines={1}>
                             Min. order {formatPaise(offer.min_order_paise, currency)}
                           </Text>
                         ) : null}
                       </Pressable>
                     );
-                  })}
-                </ScrollView>
+                  })()
+                ) : (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.horizontalScroll}
+                    contentContainerStyle={styles.offersRow}>
+                    {offers.map((offer, idx) => {
+                      const isApplied = appliedCouponCode === offer.code;
+                      const isDarkCard = idx % 2 === 0;
+                      const cardBg = isDarkCard ? colors.darkSurface : colors.primarySoft;
+                      const titleColor = isDarkCard ? '#FFFFFF' : colors.text;
+                      const subColor = isDarkCard ? 'rgba(255,255,255,0.72)' : colors.textSecondary;
+                      const codeBg = isDarkCard ? colors.primary : colors.surface;
+                      const codeColor = isDarkCard ? '#FFFFFF' : colors.primary;
+
+                      return (
+                        <Pressable
+                          key={offer.id}
+                          onPress={() =>
+                            setAppliedCouponCode(isApplied ? null : offer.code)
+                          }
+                          accessibilityRole="button"
+                          accessibilityLabel={`Promo code ${offer.code}`}
+                          style={({ pressed }) => [
+                            styles.offerCard,
+                            AppShadows.sm,
+                            {
+                              width: offerCardWidth,
+                              backgroundColor: cardBg,
+                              borderColor: isApplied ? colors.primary : colors.border,
+                              opacity: pressed ? 0.92 : 1,
+                            },
+                          ]}>
+                          <View style={styles.offerTop}>
+                            <View style={[styles.offerCodeBadge, { backgroundColor: codeBg }]}>
+                              <Ionicons name="pricetag" size={11} color={codeColor} />
+                              <Text style={[styles.offerCodeText, { color: codeColor }]}>
+                                {offer.code}
+                              </Text>
+                            </View>
+                            <Text
+                              style={[
+                                styles.offerApplyHint,
+                                { color: isApplied ? colors.success : codeColor },
+                              ]}>
+                              {isApplied ? 'Applied ✓' : 'Tap to apply'}
+                            </Text>
+                          </View>
+                          <Text style={[styles.offerTitle, { color: titleColor }]} numberOfLines={2}>
+                            {offer.title}
+                          </Text>
+                          {offer.min_order_paise > 0 ? (
+                            <Text style={[styles.offerMin, { color: subColor }]} numberOfLines={1}>
+                              Min. order {formatPaise(offer.min_order_paise, currency)}
+                            </Text>
+                          ) : null}
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                )}
               </View>
             ) : null}
 
@@ -701,7 +910,7 @@ export default function HomeScreen() {
               </View>
             ) : null}
 
-            {/* 7. Popular & Full Menu Header + Quick Veg Toggle */}
+            {/* 7. Popular & Full Menu Header */}
             <View style={styles.menuSectionHeader}>
               <SectionHeader
                 title={selectedCategory ? selectedCategory.name : 'Popular & Kitchen Menu'}
@@ -710,27 +919,9 @@ export default function HomeScreen() {
                     ? `${products.length} ${products.length === 1 ? 'dish' : 'dishes'} available`
                     : undefined
                 }
+                actionLabel={selectedCategory ? 'All Dishes' : undefined}
+                onActionPress={selectedCategory ? () => setSelectedCategoryId(null) : undefined}
               />
-              <Pressable
-                onPress={() => setVegOnly((prev) => !prev)}
-                accessibilityRole="button"
-                accessibilityLabel="Filter veg dishes"
-                style={[
-                  styles.vegTogglePill,
-                  {
-                    backgroundColor: vegOnly ? colors.successSoft : colors.surface,
-                    borderColor: vegOnly ? colors.veg : colors.borderStrong,
-                  },
-                ]}>
-                <DietaryBadge label="veg" size="sm" />
-                <Text
-                  style={[
-                    styles.vegToggleText,
-                    { color: vegOnly ? colors.veg : colors.textSecondary },
-                  ]}>
-                  Veg Only
-                </Text>
-              </Pressable>
             </View>
           </View>
         }
@@ -742,6 +933,7 @@ export default function HomeScreen() {
               currency={currency}
               style={gridColumns > 1 ? styles.gridCardItem : undefined}
               inCartQuantity={cartEntry?.quantity ?? 0}
+              totalCartQuantity={totalCartQtyByProductId.get(item.id) ?? 0}
               onQuickAdd={() => handleQuickAddOrOpen(item)}
               onIncrement={
                 cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity + 1) : undefined
@@ -775,11 +967,12 @@ export default function HomeScreen() {
                   ? 'Try switching categories or clearing the Veg Only filter.'
                   : 'Connect your Supabase project and apply migrations + seed.sql to see menu items.'
               }
-              actionLabel={vegOnly || selectedCategoryId ? 'Show All Dishes' : undefined}
+              actionLabel={vegOnly || offersOnly || selectedCategoryId ? 'Show All Dishes' : undefined}
               onAction={
-                vegOnly || selectedCategoryId
+                vegOnly || offersOnly || selectedCategoryId
                   ? () => {
                     setVegOnly(false);
+                    setOffersOnly(false);
                     setSelectedCategoryId(null);
                   }
                   : undefined
@@ -821,11 +1014,57 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   headerBlock: {
-    gap: AppSpacing.xl,
-    marginBottom: AppSpacing.md,
+    gap: AppSpacing.md + 2,
+    marginBottom: AppSpacing.sm,
     width: '100%',
     minWidth: 0,
     overflow: 'hidden',
+  },
+  deliveryAlertStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: AppSpacing.sm,
+    borderRadius: AppRadius.md,
+    borderWidth: 1,
+  },
+  deliveryAlertText: {
+    ...AppTypography.caption,
+    fontWeight: '600',
+    flex: 1,
+    minWidth: 0,
+  },
+  deliveryAlertAction: {
+    ...AppTypography.caption,
+    fontWeight: '800',
+  },
+  activeOrderStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: AppSpacing.sm,
+    borderRadius: AppRadius.md,
+    borderWidth: 1,
+  },
+  activeOrderDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#16A34A',
+  },
+  activeOrderStripText: {
+    ...AppTypography.caption,
+    fontWeight: '700',
+    flex: 1,
+    minWidth: 0,
+  },
+  quickFilterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: AppSpacing.sm,
   },
   horizontalScroll: {
     width: '100%',
@@ -939,8 +1178,8 @@ const styles = StyleSheet.create({
     height: 128,
   },
   heroInner: {
-    padding: AppSpacing.lg,
-    gap: AppSpacing.md,
+    padding: AppSpacing.md,
+    gap: AppSpacing.sm + 2,
   },
   heroTopRow: {
     flexDirection: 'row',
@@ -1008,7 +1247,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   sectionBlock: {
-    gap: AppSpacing.md,
+    gap: AppSpacing.sm + 2,
     width: '100%',
     minWidth: 0,
   },
@@ -1022,6 +1261,9 @@ const styles = StyleSheet.create({
     borderRadius: AppRadius.lg,
     borderWidth: 1,
     gap: AppSpacing.xs + 2,
+  },
+  offerCardFull: {
+    width: '100%',
   },
   offerTop: {
     flexDirection: 'row',
@@ -1063,8 +1305,8 @@ const styles = StyleSheet.create({
     gap: AppSpacing.xs + 2,
   },
   categoryCircle: {
-    width: 66,
-    height: 66,
+    width: 58,
+    height: 58,
     borderRadius: AppRadius.xl,
     borderWidth: 1,
     alignItems: 'center',
@@ -1091,7 +1333,7 @@ const styles = StyleSheet.create({
   },
   featuredMedia: {
     width: '100%',
-    height: 116,
+    height: 102,
     position: 'relative',
   },
   featuredImg: {

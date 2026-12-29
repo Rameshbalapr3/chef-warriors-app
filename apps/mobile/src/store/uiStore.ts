@@ -8,11 +8,14 @@ export type NotificationPermissionCache =
   | 'undetermined'
   | 'unsupported';
 
+export type ThemePreference = 'system' | 'light' | 'dark';
+
 interface UiState {
   hasCompletedOnboarding: boolean;
   selectedAddressId: string | null;
   appliedCouponCode: string | null;
   orderNotificationsEnabled: boolean;
+  themePreference: ThemePreference;
   lastRegisteredPushToken: string | null;
   lastRegisteredPushUserId: string | null;
   lastNotificationPermission: NotificationPermissionCache | null;
@@ -20,6 +23,7 @@ interface UiState {
   setSelectedAddressId: (addressId: string | null) => void;
   setAppliedCouponCode: (code: string | null) => void;
   setOrderNotificationsEnabled: (enabled: boolean) => void;
+  setThemePreference: (theme: ThemePreference) => void;
   setPushRegistrationCache: (params: {
     token: string | null;
     userId: string | null;
@@ -35,6 +39,7 @@ export const useUiStore = create<UiState>()(
       selectedAddressId: null,
       appliedCouponCode: null,
       orderNotificationsEnabled: true,
+      themePreference: 'system',
       lastRegisteredPushToken: null,
       lastRegisteredPushUserId: null,
       lastNotificationPermission: null,
@@ -43,6 +48,7 @@ export const useUiStore = create<UiState>()(
       setAppliedCouponCode: (code) => set({ appliedCouponCode: code }),
       setOrderNotificationsEnabled: (enabled) =>
         set({ orderNotificationsEnabled: enabled }),
+      setThemePreference: (themePreference) => set({ themePreference }),
       setPushRegistrationCache: ({ token, userId, permission }) =>
         set({
           lastRegisteredPushToken: token,

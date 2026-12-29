@@ -138,10 +138,24 @@ export default function ProductDetailScreen() {
     setAddonsOverrideByGroup({ ...base, [group.id]: [...current, addon.id] });
   };
 
-  const appendQuickInstruction = (chip: string) => {
-    const current = specialInstructions.trim();
-    if (current.toLowerCase().includes(chip.toLowerCase())) return;
-    const next = current ? `${current}, ${chip}` : chip;
+  const isQuickChipActive = (chip: string) =>
+    specialInstructions
+      .split(',')
+      .map((part) => part.trim().toLowerCase())
+      .includes(chip.toLowerCase());
+
+  const toggleQuickInstruction = (chip: string) => {
+    const parts = specialInstructions
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const existsIdx = parts.findIndex((p) => p.toLowerCase() === chip.toLowerCase());
+    if (existsIdx >= 0) {
+      parts.splice(existsIdx, 1);
+      setSpecialInstructions(parts.join(', '));
+      return;
+    }
+    const next = [...parts, chip].join(', ');
     if (next.length <= 200) {
       setSpecialInstructions(next);
     }
@@ -182,13 +196,22 @@ export default function ProductDetailScreen() {
   const unitPricePaise = getVariantUnitPricePaise(product, selectedVariant);
   const addonsTotalPaise = selectedAddons.reduce((sum, a) => sum + a.pricePaise, 0);
   const totalPaise = calculateCartItemLineTotalPaise(unitPricePaise, addonsTotalPaise, quantity);
-  const hasOffer =
-    !selectedVariant &&
+  const usesBaseOffer =
+    (!selectedVariant || selectedVariant.price_paise === null || selectedVariant.price_paise === undefined) &&
     product.offer_price_paise !== null &&
     product.offer_price_paise < product.price_paise;
+  const strikePricePaise = usesBaseOffer
+    ? Math.max(0, product.price_paise + (selectedVariant?.price_delta_paise ?? 0))
+    : null;
+  const hasOffer = strikePricePaise !== null && strikePricePaise > unitPricePaise;
   const discountPct = hasOffer
-    ? Math.round(((product.price_paise - product.offer_price_paise!) / product.price_paise) * 100)
+    ? Math.round(((strikePricePaise - unitPricePaise) / strikePricePaise) * 100)
     : 0;
+  const existingCartQty = editingItem
+    ? 0
+    : items
+        .filter((i) => i.productId === product.id)
+        .reduce((sum, i) => sum + i.quantity, 0);
 
   const handleSaveToCart = () => {
     setValidationError(null);
@@ -232,36 +255,62 @@ export default function ProductDetailScreen() {
   const stickyBottomBar = (
     <View
       style={[
-        styles.stickyBar,
+        styles.stickyFooterWrap,
         AppShadows.floating,
         {
-          paddingHorizontal: horizontalPadding,
-          gap: isCompactPhone ? AppSpacing.sm : AppSpacing.md,
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
         },
       ]}>
-      <QuantityStepper
-        size={isCompactPhone ? 'sm' : 'md'}
-        quantity={quantity}
-        onDecrement={() => setQuantity((q) => Math.max(1, q - 1))}
-        onIncrement={() => setQuantity((q) => Math.min(50, q + 1))}
-        decreaseLabel="Decrease quantity"
-        increaseLabel="Increase quantity"
-      />
-      <View style={styles.ctaWrap}>
-        <AppButton
+      {validationError ? (
+        <View
+          style={[
+            styles.stickyErrorRow,
+            { backgroundColor: colors.dangerSoft, borderBottomColor: colors.danger },
+          ]}>
+          <Ionicons name="alert-circle" size={16} color={colors.danger} />
+          <Text style={[styles.errorText, { color: colors.danger }]}>{validationError}</Text>
+        </View>
+      ) : addonsTotalPaise > 0 ? (
+        <View style={[styles.breakdownRow, { borderBottomColor: colors.border }]}>
+          <Text style={[styles.breakdownText, { color: colors.textSecondary }]}>
+            Base {formatPaise(unitPricePaise, currency)} + Add-ons{' '}
+            {formatPaise(addonsTotalPaise, currency)}
+            {quantity > 1 ? ` × ${quantity}` : ''}
+          </Text>
+        </View>
+      ) : null}
+
+      <View
+        style={[
+          styles.stickyBar,
+          {
+            paddingHorizontal: horizontalPadding,
+            gap: isCompactPhone ? AppSpacing.sm : AppSpacing.md,
+          },
+        ]}>
+        <QuantityStepper
           size={isCompactPhone ? 'sm' : 'md'}
-          title={
-            !product.is_available
-              ? 'Currently Unavailable'
-              : editingItem
-                ? `Update Cart • ${formatPaise(totalPaise, currency)}`
-                : `Add to Cart • ${formatPaise(totalPaise, currency)}`
-          }
-          disabled={!product.is_available}
-          onPress={handleSaveToCart}
+          quantity={quantity}
+          onDecrement={() => setQuantity((q) => Math.max(1, q - 1))}
+          onIncrement={() => setQuantity((q) => Math.min(50, q + 1))}
+          decreaseLabel="Decrease quantity"
+          increaseLabel="Increase quantity"
         />
+        <View style={styles.ctaWrap}>
+          <AppButton
+            size={isCompactPhone ? 'sm' : 'md'}
+            title={
+              !product.is_available
+                ? 'Currently Unavailable'
+                : editingItem
+                  ? `Update Cart • ${formatPaise(totalPaise, currency)}`
+                  : `Add to Cart • ${formatPaise(totalPaise, currency)}`
+            }
+            disabled={!product.is_available}
+            onPress={handleSaveToCart}
+          />
+        </View>
       </View>
     </View>
   );
@@ -302,13 +351,13 @@ export default function ProductDetailScreen() {
             style={[
               styles.heroPlaceholder,
               {
-                height: Math.min(productHeroHeight, 200),
+                height: Math.min(productHeroHeight, 128),
                 backgroundColor: colors.surfaceTint,
                 borderColor: colors.border,
               },
             ]}>
             <View style={[styles.heroPlateCircle, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="restaurant" size={44} color={colors.primary} />
+              <Ionicons name="restaurant" size={30} color={colors.primary} />
             </View>
             <Text style={[styles.heroPlaceholderText, { color: colors.textMuted }]}>
               Freshly prepared to order
@@ -322,6 +371,9 @@ export default function ProductDetailScreen() {
           ) : null}
           {discountPct > 0 ? (
             <StatusPill label={`${discountPct}% OFF`} tone="success" icon="pricetag" />
+          ) : null}
+          {existingCartQty > 0 ? (
+            <StatusPill label={`${existingCartQty} in cart`} tone="success" icon="bag-check" />
           ) : null}
           {!product.is_available ? (
             <StatusPill label="Sold Out" tone="danger" />
@@ -354,9 +406,9 @@ export default function ProductDetailScreen() {
           <Text style={[styles.basePrice, { color: colors.text }]}>
             {formatPaise(unitPricePaise, currency)}
           </Text>
-          {hasOffer ? (
+          {hasOffer && strikePricePaise !== null ? (
             <Text style={[styles.strikePrice, { color: colors.textMuted }]}>
-              {formatPaise(product.price_paise, currency)}
+              {formatPaise(strikePricePaise, currency)}
             </Text>
           ) : null}
         </View>
@@ -383,7 +435,10 @@ export default function ProductDetailScreen() {
                 Select 1 portion size
               </Text>
             </View>
-            <StatusPill label="Required" tone="info" />
+            <StatusPill
+              label={selectedVariant ? 'Selected ✓' : 'Required'}
+              tone={selectedVariant ? 'success' : 'info'}
+            />
           </View>
 
           {product.product_variants.map((variant) => {
@@ -392,7 +447,10 @@ export default function ProductDetailScreen() {
             return (
               <Pressable
                 key={variant.id}
-                onPress={() => setSelectedVariantId(variant.id)}
+                onPress={() => {
+                  setValidationError(null);
+                  setSelectedVariantId(variant.id);
+                }}
                 accessibilityRole="button"
                 style={[
                   styles.optionRow,
@@ -429,13 +487,19 @@ export default function ProductDetailScreen() {
         const minReq = group.is_required ? Math.max(1, group.min_select) : group.min_select;
         const selectedIds = selectedAddonsByGroup[group.id] ?? [];
         const isSingle = group.max_select === 1;
+        const isRequiredGroup = minReq > 0;
+        const isSatisfied = selectedIds.length >= minReq;
+        const showMissingHighlight = Boolean(validationError && isRequiredGroup && !isSatisfied);
         return (
           <View
             key={group.id}
             style={[
               styles.sectionCard,
               AppShadows.xs,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              {
+                backgroundColor: colors.surface,
+                borderColor: showMissingHighlight ? colors.danger : colors.border,
+              },
             ]}>
             <View style={styles.groupHeaderRow}>
               <View style={styles.groupHeader}>
@@ -447,8 +511,12 @@ export default function ProductDetailScreen() {
                 </Text>
               </View>
               <StatusPill
-                label={minReq > 0 ? 'Required' : 'Optional'}
-                tone={minReq > 0 ? 'info' : 'neutral'}
+                label={
+                  isRequiredGroup ? (isSatisfied ? 'Selected ✓' : 'Required') : 'Optional'
+                }
+                tone={
+                  isRequiredGroup ? (isSatisfied ? 'success' : 'info') : 'neutral'
+                }
               />
             </View>
 
@@ -533,18 +601,39 @@ export default function ProductDetailScreen() {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.quickChipsRow}>
-          {QUICK_INSTRUCTION_CHIPS.map((chip) => (
-            <Pressable
-              key={chip}
-              onPress={() => appendQuickInstruction(chip)}
-              style={[
-                styles.quickChip,
-                { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
-              ]}>
-              <Ionicons name="add" size={13} color={colors.textSecondary} />
-              <Text style={[styles.quickChipText, { color: colors.textSecondary }]}>{chip}</Text>
-            </Pressable>
-          ))}
+          {QUICK_INSTRUCTION_CHIPS.map((chip) => {
+            const active = isQuickChipActive(chip);
+            return (
+              <Pressable
+                key={chip}
+                onPress={() => toggleQuickInstruction(chip)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                style={[
+                  styles.quickChip,
+                  {
+                    backgroundColor: active ? colors.primarySoft : colors.surfaceMuted,
+                    borderColor: active ? colors.primary : colors.border,
+                  },
+                ]}>
+                <Ionicons
+                  name={active ? 'checkmark' : 'add'}
+                  size={13}
+                  color={active ? colors.primary : colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.quickChipText,
+                    {
+                      color: active ? colors.primary : colors.textSecondary,
+                      fontWeight: active ? '700' : '500',
+                    },
+                  ]}>
+                  {chip}
+                </Text>
+              </Pressable>
+            );
+          })}
         </ScrollView>
 
         <TextInput
@@ -564,17 +653,6 @@ export default function ProductDetailScreen() {
           ]}
         />
       </View>
-
-      {validationError ? (
-        <View
-          style={[
-            styles.errorBanner,
-            { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
-          ]}>
-          <Ionicons name="alert-circle" size={18} color={colors.danger} />
-          <Text style={[styles.errorText, { color: colors.danger }]}>{validationError}</Text>
-        </View>
-      ) : null}
     </ScreenContainer>
   );
 }
@@ -606,16 +684,16 @@ const styles = StyleSheet.create({
   },
   heroPlaceholder: {
     width: '100%',
-    height: 200,
+    height: 128,
     borderRadius: AppRadius.xl,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: AppSpacing.sm,
+    gap: AppSpacing.xs + 2,
   },
   heroPlateCircle: {
-    width: 82,
-    height: 82,
+    width: 58,
+    height: 58,
     borderRadius: AppRadius.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -759,13 +837,34 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flex: 1,
   },
+  stickyFooterWrap: {
+    borderTopWidth: 1,
+    width: '100%',
+  },
+  stickyErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.xs + 2,
+    paddingHorizontal: AppSpacing.lg,
+    paddingVertical: AppSpacing.xs + 2,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  breakdownRow: {
+    paddingHorizontal: AppSpacing.lg,
+    paddingVertical: AppSpacing.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  breakdownText: {
+    ...AppTypography.caption,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
   stickyBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: AppSpacing.md,
     paddingHorizontal: AppSpacing.lg,
     paddingVertical: AppSpacing.md,
-    borderTopWidth: 1,
     width: '100%',
   },
   ctaWrap: {

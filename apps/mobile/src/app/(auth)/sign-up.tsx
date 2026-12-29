@@ -2,12 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Image } from 'expo-image';
 import { Link, router, useLocalSearchParams, type Href } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
-import { AppInput } from '@/components/ui/AppInput';
+import { AppInput, type AppInputRef } from '@/components/ui/AppInput';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ConfigNoticeBanner } from '@/components/ui/StateViews';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -18,6 +18,7 @@ import {
   sanitizeRedirectPath,
   signUpWithEmail,
 } from '@/services/authService';
+import { selectCartCount, useCartStore } from '@/store/cartStore';
 import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { useResponsive } from '@/theme/useResponsive';
@@ -26,13 +27,20 @@ const LOGIN_HERO_IMAGE = require('../../../assets/images/login-hero.jpg');
 
 export default function SignUpScreen() {
   const { colors, isDark } = useAppTheme();
-  const { isLandscape, horizontalPadding } = useResponsive();
-  const { isConfigured } = useAuth();
+  const { isCompactPhone, isLandscape, horizontalPadding } = useResponsive();
+  const { isConfigured, session, user, isLoading, isPasswordRecovery } = useAuth();
   const { redirect } = useLocalSearchParams<{ redirect?: string }>();
+  const cartItems = useCartStore((s) => s.items);
+  const cartCount = selectCartCount(cartItems);
+  const phoneInputRef = useRef<AppInputRef>(null);
+  const emailInputRef = useRef<AppInputRef>(null);
+  const passwordInputRef = useRef<AppInputRef>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [existingAccountHint, setExistingAccountHint] = useState(false);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   const {
     control,
@@ -46,8 +54,21 @@ export default function SignUpScreen() {
   const safeTarget = sanitizeRedirectPath(redirect);
   const pageBg = isDark ? colors.background : '#FCF7F0';
 
+  useEffect(() => {
+    if (!isLoading && session && user && !isPasswordRecovery) {
+      router.replace(safeTarget as Href);
+    }
+  }, [isLoading, isPasswordRecovery, safeTarget, session, user]);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
   const onSubmit = async (values: SignUpFormValues) => {
     setServerError(null);
+    setExistingAccountHint(false);
     setInfoMessage(null);
     setPendingEmail(null);
     try {
@@ -58,6 +79,7 @@ export default function SignUpScreen() {
       }
 
       if (result.user && Array.isArray(result.user.identities) && result.user.identities.length === 0) {
+        setExistingAccountHint(true);
         setServerError(
           'An account with this email may already exist. Try signing in or resetting your password.',
         );
@@ -66,10 +88,15 @@ export default function SignUpScreen() {
 
       const normalizedEmail = values.email.trim().toLowerCase();
       setPendingEmail(normalizedEmail);
+      setResendCooldown(30);
       setInfoMessage(
-        `Account created! Please check ${normalizedEmail} and click the confirmation link before signing in.`,
+        `Account created! Please check ${normalizedEmail} (and your spam folder) and click the confirmation link before signing in.`,
       );
     } catch (err) {
+      const rawMessage = err instanceof Error ? err.message.toLowerCase() : '';
+      if (rawMessage.includes('already registered')) {
+        setExistingAccountHint(true);
+      }
       setServerError(
         mapAuthErrorMessage(err, 'Unable to create account. Please try again.'),
       );
@@ -77,12 +104,13 @@ export default function SignUpScreen() {
   };
 
   const handleResend = async () => {
-    if (!pendingEmail) return;
+    if (!pendingEmail || resendCooldown > 0) return;
     setResending(true);
     setServerError(null);
     try {
       await resendSignUpConfirmation(pendingEmail);
       setInfoMessage(`Confirmation email re-sent to ${pendingEmail}. Check your inbox and spam folder.`);
+      setResendCooldown(60);
     } catch (err) {
       setServerError(mapAuthErrorMessage(err, 'Unable to resend confirmation email.'));
     } finally {
@@ -125,7 +153,11 @@ export default function SignUpScreen() {
       <View style={[styles.heroBannerWrap, isDark ? styles.heroBannerDark : null]}>
         <Image
           source={LOGIN_HERO_IMAGE}
-          style={[styles.heroBannerImg, isLandscape ? styles.heroBannerLandscape : null]}
+          style={[
+            styles.heroBannerImg,
+            isCompactPhone ? styles.heroBannerCompact : null,
+            isLandscape ? styles.heroBannerLandscape : null,
+          ]}
           contentFit="cover"
           accessibilityLabel="Chef Warriors illustration"
         />
@@ -135,20 +167,59 @@ export default function SignUpScreen() {
         {!isConfigured ? <ConfigNoticeBanner /> : null}
 
         <View style={styles.header}>
-          <Text style={[styles.title, { color: colors.text }]}>Join Chef Warriors</Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Save delivery addresses and track your orders in real time. Your cart stays preserved.
+          <Text style={[styles.title, { color: colors.text }]}>
+            {pendingEmail ? 'Check your email' : 'Join Chef Warriors'}
           </Text>
+          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+            {pendingEmail
+              ? 'One quick step left — verify your email address to start ordering.'
+              : 'Save delivery addresses and track your orders in real time. Your cart stays preserved.'}
+          </Text>
+          {cartCount > 0 ? (
+            <View
+              style={[
+                styles.cartBadge,
+                { backgroundColor: colors.primarySoft, borderColor: colors.borderStrong },
+              ]}>
+              <Ionicons name="bag-check-outline" size={14} color={colors.primary} />
+              <Text style={[styles.cartBadgeText, { color: colors.text }]}>
+                {cartCount} {cartCount === 1 ? 'item' : 'items'} saved in your cart
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         {serverError ? (
-          <View
-            style={[
-              styles.alertBox,
-              { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
-            ]}>
-            <Ionicons name="alert-circle" size={18} color={colors.danger} />
-            <Text style={[styles.alertText, { color: colors.danger }]}>{serverError}</Text>
+          <View style={styles.errorBlock}>
+            <View
+              style={[
+                styles.alertBox,
+                { backgroundColor: colors.dangerSoft, borderColor: colors.danger },
+              ]}>
+              <Ionicons name="alert-circle" size={18} color={colors.danger} />
+              <Text style={[styles.alertText, { color: colors.danger }]}>{serverError}</Text>
+            </View>
+            {existingAccountHint ? (
+              <View style={styles.existingActionsRow}>
+                <AppButton
+                  title="Go to Sign In"
+                  variant="secondary"
+                  onPress={() =>
+                    router.replace({
+                      pathname: '/(auth)/sign-in',
+                      params: redirect ? { redirect } : undefined,
+                    })
+                  }
+                  style={styles.existingActionBtn}
+                />
+                <AppButton
+                  title="Reset Password"
+                  variant="outline"
+                  onPress={() => router.push('/(auth)/forgot-password')}
+                  style={styles.existingActionBtn}
+                />
+              </View>
+            ) : null}
           </View>
         ) : null}
 
@@ -166,15 +237,20 @@ export default function SignUpScreen() {
         {pendingEmail ? (
           <View style={styles.pendingActions}>
             <AppButton
-              title="Resend Confirmation Email"
+              title={
+                resendCooldown > 0
+                  ? `Resend Confirmation Email (${resendCooldown}s)`
+                  : 'Resend Confirmation Email'
+              }
               variant="secondary"
               loading={resending}
+              disabled={resendCooldown > 0}
               onPress={handleResend}
               style={styles.pillBtn}
             />
             <AppButton
               title="Go to Sign In"
-              variant="outline"
+              variant="primary"
               onPress={() =>
                 router.replace({
                   pathname: '/(auth)/sign-in',
@@ -183,93 +259,131 @@ export default function SignUpScreen() {
               }
               style={styles.pillBtn}
             />
+            <Pressable
+              onPress={() => {
+                setPendingEmail(null);
+                setInfoMessage(null);
+                setResendCooldown(0);
+              }}
+              accessibilityRole="button"
+              style={styles.changeEmailBtn}>
+              <Text style={[styles.changeEmailText, { color: colors.primary }]}>
+                Wrong email? Edit details
+              </Text>
+            </Pressable>
           </View>
-        ) : null}
+        ) : (
+          <View style={styles.form}>
+            <Controller
+              control={control}
+              name="fullName"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <AppInput
+                  label="Full Name"
+                  placeholder="Your name"
+                  leftIcon="person-outline"
+                  autoComplete="name"
+                  textContentType="name"
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => phoneInputRef.current?.focus()}
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                  error={errors.fullName?.message}
+                />
+              )}
+            />
 
-        <View style={styles.form}>
-          <Controller
-            control={control}
-            name="fullName"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <AppInput
-                label="Full Name"
-                placeholder="Your name"
-                leftIcon="person-outline"
-                textContentType="name"
-                value={value}
-                onBlur={onBlur}
-                onChangeText={onChange}
-                error={errors.fullName?.message}
-              />
-            )}
-          />
+            <Controller
+              control={control}
+              name="phone"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <AppInput
+                  ref={phoneInputRef}
+                  label="Mobile Number"
+                  placeholder="+91 98765 43210"
+                  leftIcon="call-outline"
+                  autoComplete="tel"
+                  keyboardType="phone-pad"
+                  textContentType="telephoneNumber"
+                  helperText="10-digit Indian mobile number"
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => emailInputRef.current?.focus()}
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                  error={errors.phone?.message}
+                />
+              )}
+            />
 
-          <Controller
-            control={control}
-            name="phone"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <AppInput
-                label="Mobile Number"
-                placeholder="+91 98765 43210"
-                leftIcon="call-outline"
-                keyboardType="phone-pad"
-                textContentType="telephoneNumber"
-                value={value}
-                onBlur={onBlur}
-                onChangeText={onChange}
-                error={errors.phone?.message}
-              />
-            )}
-          />
+            <Controller
+              control={control}
+              name="email"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <AppInput
+                  ref={emailInputRef}
+                  label="Email Address"
+                  placeholder="yourname@example.com"
+                  leftIcon="mail-outline"
+                  autoCapitalize="none"
+                  autoComplete="email"
+                  keyboardType="email-address"
+                  textContentType="emailAddress"
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => passwordInputRef.current?.focus()}
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                  error={errors.email?.message}
+                />
+              )}
+            />
 
-          <Controller
-            control={control}
-            name="email"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <AppInput
-                label="Email Address"
-                placeholder="yourname@example.com"
-                leftIcon="mail-outline"
-                autoCapitalize="none"
-                keyboardType="email-address"
-                textContentType="emailAddress"
-                value={value}
-                onBlur={onBlur}
-                onChangeText={onChange}
-                error={errors.email?.message}
-              />
-            )}
-          />
+            <Controller
+              control={control}
+              name="password"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <AppInput
+                  ref={passwordInputRef}
+                  label="Password"
+                  placeholder="Minimum 8 characters"
+                  leftIcon="lock-closed-outline"
+                  showPasswordToggle
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                  helperText={
+                    value.length >= 8
+                      ? 'Password length looks good (8+ characters)'
+                      : 'Use at least 8 characters'
+                  }
+                  returnKeyType="done"
+                  onSubmitEditing={() => {
+                    void handleSubmit(onSubmit)();
+                  }}
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                  error={errors.password?.message}
+                />
+              )}
+            />
 
-          <Controller
-            control={control}
-            name="password"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <AppInput
-                label="Password"
-                placeholder="Minimum 8 characters"
-                leftIcon="lock-closed-outline"
-                showPasswordToggle
-                textContentType="newPassword"
-                value={value}
-                onBlur={onBlur}
-                onChangeText={onChange}
-                error={errors.password?.message}
-              />
-            )}
-          />
-
-          <AppButton
-            title="Create Account"
-            accessibilityLabel="Create Account"
-            size="lg"
-            rightIcon="arrow-forward"
-            onPress={handleSubmit(onSubmit)}
-            loading={isSubmitting}
-            disabled={!isConfigured}
-            style={styles.pillBtn}
-          />
-        </View>
+            <AppButton
+              title="Create Account"
+              accessibilityLabel="Create Account"
+              size="lg"
+              rightIcon="arrow-forward"
+              onPress={handleSubmit(onSubmit)}
+              loading={isSubmitting}
+              disabled={!isConfigured}
+              style={styles.pillBtn}
+            />
+          </View>
+        )}
 
         <View style={styles.footer}>
           <Text style={[styles.footerText, { color: colors.textSecondary }]}>
@@ -324,9 +438,13 @@ const styles = StyleSheet.create({
   heroBannerImg: {
     width: '100%',
     aspectRatio: 16 / 9,
+    maxHeight: 175,
+  },
+  heroBannerCompact: {
+    maxHeight: 140,
   },
   heroBannerLandscape: {
-    maxHeight: 160,
+    maxHeight: 140,
   },
   mainColumn: {
     paddingHorizontal: AppSpacing.xl,
@@ -348,8 +466,31 @@ const styles = StyleSheet.create({
     maxWidth: 320,
     lineHeight: 21,
   },
+  cartBadge: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 5,
+    borderRadius: AppRadius.pill,
+    borderWidth: 1,
+  },
+  cartBadgeText: {
+    ...AppTypography.caption,
+    fontWeight: '600',
+  },
   form: { gap: AppSpacing.md },
   pillBtn: { borderRadius: AppRadius.pill },
+  errorBlock: { gap: AppSpacing.sm },
+  existingActionsRow: {
+    flexDirection: 'row',
+    gap: AppSpacing.sm,
+  },
+  existingActionBtn: {
+    flex: 1,
+    borderRadius: AppRadius.pill,
+  },
   alertBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -360,6 +501,15 @@ const styles = StyleSheet.create({
   },
   alertText: { ...AppTypography.bodySmall, flex: 1 },
   pendingActions: { gap: AppSpacing.sm },
+  changeEmailBtn: {
+    alignSelf: 'center',
+    paddingVertical: AppSpacing.xs,
+    paddingHorizontal: AppSpacing.sm,
+  },
+  changeEmailText: {
+    ...AppTypography.bodySmall,
+    fontWeight: '700',
+  },
   footer: {
     flexDirection: 'row',
     justifyContent: 'center',

@@ -8,6 +8,7 @@ import {
   SectionList,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 
@@ -25,9 +26,45 @@ import {
 import { useCustomerOrdersRealtime } from '@/features/orders/useOrderRealtime';
 import { formatPaise } from '@/lib/money';
 import { ORDERS_PAGE_SIZE, fetchOrdersPage } from '@/services/orderService';
+import { useCartStore } from '@/store/cartStore';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import type { Order } from '@/types/database';
+
+function formatOrderPlacedAt(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  try {
+    return date.toLocaleString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return date.toLocaleString();
+  }
+}
+
+function getOrderTotalLabel(order: Order): string {
+  if (order.payment_status === 'refunded') return 'Refunded';
+  if (order.payment_status === 'refund_pending') return 'Refund Pending';
+  if (
+    order.status === 'cancelled' ||
+    order.status === 'rejected' ||
+    order.status === 'payment_failed'
+  ) {
+    return 'Order Total';
+  }
+  if (
+    order.payment_status === 'captured' ||
+    order.payment_status === 'cod_collected' ||
+    order.status === 'delivered'
+  ) {
+    return 'Total Paid';
+  }
+  return 'Total Due';
+}
 
 type OrderFilterTab = 'all' | 'active' | 'past';
 
@@ -42,6 +79,8 @@ export default function OrdersScreen() {
   const { user, isLoading } = useAuth();
   const qc = useQueryClient();
   const [filter, setFilter] = useState<OrderFilterTab>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const addItem = useCartStore((s) => s.addItem);
 
   const userId = user?.id;
 
@@ -84,14 +123,60 @@ export default function OrdersScreen() {
     );
   }, [ordersQuery.data]);
 
-  const activeOrders = useMemo(
-    () => allOrders.filter((order) => isOrderActive(order.status)),
+  const totalActiveCount = useMemo(
+    () => allOrders.filter((order) => isOrderActive(order.status)).length,
     [allOrders],
+  );
+  const totalPastCount = allOrders.length - totalActiveCount;
+
+  const filteredOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return allOrders;
+    return allOrders.filter((order) => {
+      if (order.order_number.toLowerCase().includes(q)) return true;
+      return (order.order_items ?? []).some((oi) => oi.product_name.toLowerCase().includes(q));
+    });
+  }, [allOrders, searchQuery]);
+
+  const activeOrders = useMemo(
+    () => filteredOrders.filter((order) => isOrderActive(order.status)),
+    [filteredOrders],
   );
 
   const pastOrders = useMemo(
-    () => allOrders.filter((order) => !isOrderActive(order.status)),
-    [allOrders],
+    () => filteredOrders.filter((order) => !isOrderActive(order.status)),
+    [filteredOrders],
+  );
+
+  const handleReorder = useCallback(
+    (order: Order) => {
+      const reorderable = (order.order_items ?? []).filter((oi) => Boolean(oi.product_id));
+      if (reorderable.length === 0) {
+        router.push({ pathname: '/order/[id]', params: { id: order.id } });
+        return;
+      }
+      for (const oi of reorderable) {
+        addItem({
+          productId: oi.product_id!,
+          productName: oi.product_name,
+          imageUrl: null,
+          dietaryLabel: oi.dietary_label,
+          variantId: oi.variant_id,
+          variantName: oi.variant_name,
+          unitPricePaise: oi.unit_price_paise,
+          addons: (oi.addons_snapshot ?? []).map((a) => ({
+            id: a.addon_id,
+            groupName: a.group_name,
+            name: a.name,
+            pricePaise: a.price_paise,
+          })),
+          quantity: oi.quantity,
+          specialInstructions: oi.special_instructions ?? undefined,
+        });
+      }
+      router.push('/cart');
+    },
+    [addItem],
   );
 
   const sections = useMemo<OrderSection[]>(() => {
@@ -158,8 +243,8 @@ export default function OrdersScreen() {
 
   const filterTabs: { key: OrderFilterTab; label: string; count: number }[] = [
     { key: 'all', label: 'All', count: allOrders.length },
-    { key: 'active', label: 'Active', count: activeOrders.length },
-    { key: 'past', label: 'Past', count: pastOrders.length },
+    { key: 'active', label: 'Active', count: totalActiveCount },
+    { key: 'past', label: 'Past', count: totalPastCount },
   ];
 
   return (
@@ -167,10 +252,34 @@ export default function OrdersScreen() {
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <View style={styles.titleRow}>
           <Text style={[styles.title, { color: colors.text }]}>My Orders</Text>
-          {activeOrders.length > 0 ? (
-            <StatusPill label={`${activeOrders.length} Active`} tone="info" showDot />
+          {totalActiveCount > 0 ? (
+            <StatusPill label={`${totalActiveCount} Active`} tone="info" showDot />
           ) : null}
         </View>
+
+        {allOrders.length >= 3 || searchQuery.trim().length > 0 ? (
+          <View
+            style={[
+              styles.searchRow,
+              { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+            ]}>
+            <Ionicons name="search" size={16} color={colors.textMuted} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search by order # or dish..."
+              placeholderTextColor={colors.textMuted}
+              autoCorrect={false}
+              autoCapitalize="none"
+              style={[styles.searchInput, { color: colors.text }]}
+            />
+            {searchQuery.length > 0 ? (
+              <Pressable onPress={() => setSearchQuery('')} hitSlop={8} accessibilityRole="button">
+                <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
 
         <View style={[styles.segmentedTrack, { backgroundColor: colors.surfaceMuted }]}>
           {filterTabs.map((tab) => {
@@ -218,30 +327,43 @@ export default function OrdersScreen() {
             {section.title}
           </Text>
         )}
-        renderItem={({ item }) => <OrderListCard order={item} />}
+        renderItem={({ item }) => <OrderListCard order={item} onReorder={handleReorder} />}
         ItemSeparatorComponent={() => <View style={{ height: AppSpacing.md }} />}
         SectionSeparatorComponent={() => <View style={{ height: AppSpacing.sm }} />}
-        ListEmptyComponent={() => (
-          <EmptyState
-            icon="bag-outline"
-            title={
-              filter === 'active'
-                ? 'No active orders'
-                : filter === 'past'
-                  ? 'No past orders'
-                  : 'No orders yet'
-            }
-            message={
-              filter === 'all'
-                ? 'Explore the menu and place your first order.'
-                : 'Try switching tabs or place a new order from the menu.'
-            }
-            actionLabel={filter === 'all' ? 'Browse Menu' : 'Show All Orders'}
-            onAction={() =>
-              filter === 'all' ? router.push('/(tabs)') : setFilter('all')
-            }
-          />
-        )}
+        ListEmptyComponent={() => {
+          const isSearching = searchQuery.trim().length > 0;
+          return (
+            <EmptyState
+              icon="bag-outline"
+              title={
+                isSearching
+                  ? 'No matching orders'
+                  : filter === 'active'
+                    ? 'No active orders'
+                    : filter === 'past'
+                      ? 'No past orders'
+                      : 'No orders yet'
+              }
+              message={
+                isSearching
+                  ? `No orders matched "${searchQuery.trim()}".`
+                  : filter === 'all'
+                    ? 'Explore the menu and place your first order.'
+                    : 'Try switching tabs or place a new order from the menu.'
+              }
+              actionLabel={isSearching ? 'Clear Search' : filter === 'all' ? 'Browse Menu' : 'Show All Orders'}
+              onAction={() => {
+                if (isSearching) {
+                  setSearchQuery('');
+                } else if (filter === 'all') {
+                  router.push('/(tabs)');
+                } else {
+                  setFilter('all');
+                }
+              }}
+            />
+          );
+        }}
         ListFooterComponent={
           ordersQuery.hasNextPage ? (
             <View style={styles.footer}>
@@ -259,10 +381,18 @@ export default function OrdersScreen() {
   );
 }
 
-function OrderListCard({ order }: { order: Order }) {
+function OrderListCard({
+  order,
+  onReorder,
+}: {
+  order: Order;
+  onReorder: (order: Order) => void;
+}) {
   const { colors } = useAppTheme();
   const statusMeta = ORDER_STATUS_META[order.status];
   const active = isOrderActive(order.status);
+  const canReorder =
+    !active && (order.order_items ?? []).some((oi) => Boolean(oi.product_id));
 
   const totalItems = (order.order_items ?? []).reduce((sum, item) => sum + item.quantity, 0);
   const itemCountLabel =
@@ -312,7 +442,7 @@ function OrderListCard({ order }: { order: Order }) {
         ) : null}
 
         <Text style={[styles.metaText, { color: colors.textSecondary }]}>
-          {new Date(order.placed_at).toLocaleString()} • {itemCountLabel}
+          {formatOrderPlacedAt(order.placed_at)} • {itemCountLabel}
         </Text>
 
         <Text style={[styles.metaText, { color: colors.textMuted }]}>
@@ -323,7 +453,9 @@ function OrderListCard({ order }: { order: Order }) {
 
       <View style={[styles.cardBottom, { borderTopColor: colors.border }]}>
         <View>
-          <Text style={[styles.totalCaption, { color: colors.textMuted }]}>Total Paid</Text>
+          <Text style={[styles.totalCaption, { color: colors.textMuted }]}>
+            {getOrderTotalLabel(order)}
+          </Text>
           <Text style={[styles.total, { color: colors.text }]}>
             {formatPaise(order.total_paise, order.currency)}
           </Text>
@@ -342,20 +474,35 @@ function OrderListCard({ order }: { order: Order }) {
             <Text style={styles.trackBtnText}>Track Live</Text>
           </Pressable>
         ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`View details for ${order.order_number}`}
-            onPress={() => router.push({ pathname: '/order/[id]', params: { id: order.id } })}
-            style={({ pressed }) => [
-              styles.viewBtn,
-              {
-                backgroundColor: colors.primarySoft,
-                opacity: pressed ? 0.85 : 1,
-              },
-            ]}>
-            <Text style={[styles.viewLink, { color: colors.primary }]}>View Details</Text>
-            <Ionicons name="chevron-forward" size={14} color={colors.primary} />
-          </Pressable>
+          <View style={styles.pastActionsRow}>
+            {canReorder ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Reorder ${order.order_number}`}
+                onPress={() => onReorder(order)}
+                style={({ pressed }) => [
+                  styles.reorderBtn,
+                  { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
+                ]}>
+                <Ionicons name="refresh" size={14} color="#FFFFFF" />
+                <Text style={styles.trackBtnText}>Reorder</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`View details for ${order.order_number}`}
+              onPress={() => router.push({ pathname: '/order/[id]', params: { id: order.id } })}
+              style={({ pressed }) => [
+                styles.viewBtn,
+                {
+                  backgroundColor: colors.primarySoft,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}>
+              <Text style={[styles.viewLink, { color: colors.primary }]}>Details</Text>
+              <Ionicons name="chevron-forward" size={14} color={colors.primary} />
+            </Pressable>
+          </View>
         )}
       </View>
     </View>
@@ -378,6 +525,20 @@ const styles = StyleSheet.create({
   },
   title: {
     ...AppTypography.h1,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+    paddingHorizontal: AppSpacing.md,
+    height: 42,
+    borderRadius: AppRadius.md,
+    borderWidth: 1,
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    ...AppTypography.bodySmall,
   },
   segmentedTrack: {
     flexDirection: 'row',
@@ -479,6 +640,19 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     ...AppTypography.caption,
     fontWeight: '800',
+  },
+  pastActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.xs + 2,
+  },
+  reorderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: AppSpacing.sm,
+    borderRadius: AppRadius.md,
   },
   viewBtn: {
     flexDirection: 'row',

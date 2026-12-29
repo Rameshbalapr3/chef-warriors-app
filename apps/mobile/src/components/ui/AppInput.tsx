@@ -1,9 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import React, { forwardRef, useEffect, useState, type ComponentRef } from 'react';
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextInputProps,
+} from 'react-native';
 
 import { AppRadius, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
+
+export type AppInputRef = ComponentRef<typeof TextInput>;
 
 interface AppInputProps extends TextInputProps {
   label: string;
@@ -13,22 +23,51 @@ interface AppInputProps extends TextInputProps {
   leftIcon?: keyof typeof Ionicons.glyphMap;
 }
 
-export function AppInput({
-  label,
-  error,
-  helperText,
-  showPasswordToggle = false,
-  leftIcon,
-  secureTextEntry,
-  onFocus,
-  onBlur,
-  style,
-  ...rest
-}: AppInputProps) {
+let webAutofillStyleInjected = false;
+
+function ensureWebAutofillStyle() {
+  if (webAutofillStyleInjected || Platform.OS !== 'web' || typeof document === 'undefined') {
+    return;
+  }
+  webAutofillStyleInjected = true;
+  if (document.getElementById('cw-web-autofill-fix')) return;
+  const style = document.createElement('style');
+  style.id = 'cw-web-autofill-fix';
+  style.textContent = `
+    input:-webkit-autofill,
+    input:-webkit-autofill:hover,
+    input:-webkit-autofill:focus,
+    input:-webkit-autofill:active {
+      -webkit-box-shadow: 0 0 0 1000px transparent inset !important;
+      transition: background-color 99999s ease-in-out 0s !important;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+export const AppInput = forwardRef<AppInputRef, AppInputProps>(function AppInput(
+  {
+    label,
+    error,
+    helperText,
+    showPasswordToggle = false,
+    leftIcon,
+    secureTextEntry,
+    onFocus,
+    onBlur,
+    style,
+    ...rest
+  },
+  ref,
+) {
   const { colors } = useAppTheme();
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [focused, setFocused] = useState(false);
   const isSecure = showPasswordToggle ? !passwordVisible : Boolean(secureTextEntry);
+
+  useEffect(() => {
+    ensureWebAutofillStyle();
+  }, []);
 
   const borderColor = error ? colors.danger : focused ? colors.primary : colors.borderStrong;
 
@@ -54,6 +93,7 @@ export function AppInput({
           </View>
         ) : null}
         <TextInput
+          ref={ref}
           placeholderTextColor={colors.textMuted}
           secureTextEntry={isSecure}
           onFocus={(e) => {
@@ -97,7 +137,7 @@ export function AppInput({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
@@ -114,6 +154,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     width: '100%',
+    overflow: 'hidden',
   },
   leftIconWrap: {
     paddingLeft: AppSpacing.md,

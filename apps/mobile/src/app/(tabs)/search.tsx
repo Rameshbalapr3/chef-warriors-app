@@ -31,6 +31,15 @@ import { useAppTheme } from '@/theme/useAppTheme';
 import { useResponsive } from '@/theme/useResponsive';
 import type { DietaryLabel, Product } from '@/types/database';
 
+type MenuSortMode = 'default' | 'price_asc' | 'price_desc' | 'prep_asc';
+
+const SORT_CYCLE: { mode: MenuSortMode; label: string }[] = [
+  { mode: 'default', label: 'Sort' },
+  { mode: 'price_asc', label: 'Price: Low' },
+  { mode: 'price_desc', label: 'Price: High' },
+  { mode: 'prep_asc', label: 'Fastest' },
+];
+
 export default function MenuSearchScreen() {
   const { colors } = useAppTheme();
   const { horizontalPadding, gridColumns } = useResponsive();
@@ -38,6 +47,9 @@ export default function MenuSearchScreen() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [dietFilter, setDietFilter] = useState<DietaryLabel | null>(null);
   const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [bestsellersOnly, setBestsellersOnly] = useState(false);
+  const [offersOnly, setOffersOnly] = useState(false);
+  const [sortMode, setSortMode] = useState<MenuSortMode>('default');
   const [searchFocused, setSearchFocused] = useState(false);
 
   const settingsQuery = useRestaurantSettingsQuery();
@@ -47,15 +59,35 @@ export default function MenuSearchScreen() {
     search: query,
   });
 
-  const categories = categoriesQuery.data ?? [];
+  const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
 
   const filteredProducts = useMemo(() => {
-    return (productsQuery.data ?? []).filter((p) => {
-      if (dietFilter && p.dietary_label !== dietFilter) return false;
+    const filtered = (productsQuery.data ?? []).filter((p) => {
+      if (dietFilter === 'veg') {
+        if (p.dietary_label !== 'veg' && p.dietary_label !== 'vegan') return false;
+      } else if (dietFilter && p.dietary_label !== dietFilter) {
+        return false;
+      }
       if (onlyAvailable && !p.is_available) return false;
+      if (bestsellersOnly && !p.is_featured) return false;
+      if (offersOnly && !(p.offer_price_paise !== null && p.offer_price_paise < p.price_paise)) {
+        return false;
+      }
       return true;
     });
-  }, [productsQuery.data, dietFilter, onlyAvailable]);
+
+    if (sortMode === 'default') return filtered;
+
+    return [...filtered].sort((a, b) => {
+      if (sortMode === 'price_asc') {
+        return getEffectiveProductPricePaise(a) - getEffectiveProductPricePaise(b);
+      }
+      if (sortMode === 'price_desc') {
+        return getEffectiveProductPricePaise(b) - getEffectiveProductPricePaise(a);
+      }
+      return (a.prep_time_minutes ?? 999) - (b.prep_time_minutes ?? 999);
+    });
+  }, [productsQuery.data, dietFilter, onlyAvailable, bestsellersOnly, offersOnly, sortMode]);
 
   const currency = settingsQuery.data?.currency ?? 'INR';
   const cartItems = useCartStore((s) => s.items);
@@ -66,16 +98,31 @@ export default function MenuSearchScreen() {
   const isRefreshing =
     settingsQuery.isRefetching || categoriesQuery.isRefetching || productsQuery.isRefetching;
 
-  const hasActiveFilters = Boolean(query.trim() || selectedCategoryId || dietFilter || onlyAvailable);
+  const hasActiveFilters = Boolean(
+    query.trim() ||
+      selectedCategoryId ||
+      dietFilter ||
+      onlyAvailable ||
+      bestsellersOnly ||
+      offersOnly ||
+      sortMode !== 'default',
+  );
 
-  const simpleCartItemByProductId = useMemo(() => {
-    const map = new Map<string, { key: string; quantity: number }>();
+  const selectedCategoryName = useMemo(
+    () => categories.find((c) => c.id === selectedCategoryId)?.name ?? null,
+    [categories, selectedCategoryId],
+  );
+
+  const { simpleCartItemByProductId, totalCartQtyByProductId } = useMemo(() => {
+    const simpleMap = new Map<string, { key: string; quantity: number }>();
+    const totalMap = new Map<string, number>();
     for (const item of cartItems) {
+      totalMap.set(item.productId, (totalMap.get(item.productId) ?? 0) + item.quantity);
       if (!item.variantId && item.addons.length === 0 && !item.specialInstructions) {
-        map.set(item.productId, { key: item.key, quantity: item.quantity });
+        simpleMap.set(item.productId, { key: item.key, quantity: item.quantity });
       }
     }
-    return map;
+    return { simpleCartItemByProductId: simpleMap, totalCartQtyByProductId: totalMap };
   }, [cartItems]);
 
   const handleQuickAddOrOpen = (product: Product) => {
@@ -101,7 +148,18 @@ export default function MenuSearchScreen() {
     setSelectedCategoryId(null);
     setDietFilter(null);
     setOnlyAvailable(false);
+    setBestsellersOnly(false);
+    setOffersOnly(false);
+    setSortMode('default');
   };
+
+  const cycleSortMode = () => {
+    const idx = SORT_CYCLE.findIndex((s) => s.mode === sortMode);
+    const next = SORT_CYCLE[(idx + 1) % SORT_CYCLE.length];
+    setSortMode(next.mode);
+  };
+
+  const currentSortLabel = SORT_CYCLE.find((s) => s.mode === sortMode)?.label ?? 'Sort';
 
   const onRefresh = () => {
     void settingsQuery.refetch();
@@ -154,6 +212,9 @@ export default function MenuSearchScreen() {
             onBlur={() => setSearchFocused(false)}
             placeholder="Search menu items..."
             placeholderTextColor={colors.textMuted}
+            autoCorrect={false}
+            autoCapitalize="none"
+            clearButtonMode="while-editing"
             style={[styles.input, { color: colors.text }]}
             returnKeyType="search"
           />
@@ -215,7 +276,11 @@ export default function MenuSearchScreen() {
           </ScrollView>
         ) : null}
 
-        <View style={styles.filtersRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.horizontalScroll}
+          contentContainerStyle={styles.filtersRow}>
           {(['veg', 'non_veg'] as DietaryLabel[]).map((label) => {
             const active = dietFilter === label;
             return (
@@ -265,7 +330,80 @@ export default function MenuSearchScreen() {
               In Stock
             </Text>
           </Pressable>
-        </View>
+
+          <Pressable
+            onPress={() => setBestsellersOnly((prev) => !prev)}
+            accessibilityRole="button"
+            style={[
+              styles.filterChip,
+              {
+                backgroundColor: bestsellersOnly ? colors.primarySoft : colors.surface,
+                borderColor: bestsellersOnly ? colors.primary : colors.borderStrong,
+              },
+            ]}>
+            <Ionicons
+              name="flame-outline"
+              size={14}
+              color={bestsellersOnly ? colors.primary : colors.textMuted}
+            />
+            <Text
+              style={[
+                styles.filterText,
+                { color: bestsellersOnly ? colors.primary : colors.textSecondary },
+              ]}>
+              Bestsellers
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setOffersOnly((prev) => !prev)}
+            accessibilityRole="button"
+            style={[
+              styles.filterChip,
+              {
+                backgroundColor: offersOnly ? colors.primarySoft : colors.surface,
+                borderColor: offersOnly ? colors.primary : colors.borderStrong,
+              },
+            ]}>
+            <Ionicons
+              name="pricetag-outline"
+              size={14}
+              color={offersOnly ? colors.primary : colors.textMuted}
+            />
+            <Text
+              style={[
+                styles.filterText,
+                { color: offersOnly ? colors.primary : colors.textSecondary },
+              ]}>
+              Offers
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={cycleSortMode}
+            accessibilityRole="button"
+            accessibilityLabel="Sort menu items"
+            style={[
+              styles.filterChip,
+              {
+                backgroundColor: sortMode !== 'default' ? colors.primarySoft : colors.surface,
+                borderColor: sortMode !== 'default' ? colors.primary : colors.borderStrong,
+              },
+            ]}>
+            <Ionicons
+              name="swap-vertical-outline"
+              size={14}
+              color={sortMode !== 'default' ? colors.primary : colors.textMuted}
+            />
+            <Text
+              style={[
+                styles.filterText,
+                { color: sortMode !== 'default' ? colors.primary : colors.textSecondary },
+              ]}>
+              {currentSortLabel}
+            </Text>
+          </Pressable>
+        </ScrollView>
       </View>
 
       <FlatList
@@ -296,6 +434,7 @@ export default function MenuSearchScreen() {
               currency={currency}
               style={gridColumns > 1 ? styles.gridCardItem : undefined}
               inCartQuantity={cartEntry?.quantity ?? 0}
+              totalCartQuantity={totalCartQtyByProductId.get(item.id) ?? 0}
               onQuickAdd={() => handleQuickAddOrOpen(item)}
               onIncrement={
                 cartEntry ? () => updateQuantity(cartEntry.key, cartEntry.quantity + 1) : undefined
@@ -326,11 +465,24 @@ export default function MenuSearchScreen() {
               />
             );
           }
+          const activeParts: string[] = [];
+          if (dietFilter === 'veg') activeParts.push('Veg');
+          if (dietFilter === 'non_veg') activeParts.push('Non-Veg');
+          if (bestsellersOnly) activeParts.push('Bestsellers');
+          if (offersOnly) activeParts.push('Offers');
+          if (onlyAvailable) activeParts.push('In Stock');
+          if (selectedCategoryName) activeParts.push(`in ${selectedCategoryName}`);
+          if (query.trim()) activeParts.push(`for "${query.trim()}"`);
+
           return (
             <EmptyState
               icon="search-outline"
               title="No matching dishes"
-              message="Try a different keyword or clear your filters."
+              message={
+                activeParts.length > 0
+                  ? `No dishes found (${activeParts.join(' • ')}).`
+                  : 'Try a different keyword or clear your filters.'
+              }
               actionLabel={hasActiveFilters ? 'Clear Filters' : undefined}
               onAction={hasActiveFilters ? clearAllFilters : undefined}
             />
@@ -419,7 +571,7 @@ const styles = StyleSheet.create({
   filtersRow: {
     flexDirection: 'row',
     gap: AppSpacing.sm,
-    flexWrap: 'wrap',
+    paddingRight: AppSpacing.sm,
   },
   filterChip: {
     flexDirection: 'row',
