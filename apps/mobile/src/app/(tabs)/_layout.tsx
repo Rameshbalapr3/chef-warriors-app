@@ -1,14 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Tabs } from 'expo-router';
+import { Redirect, Tabs, type Href } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { BounceOnChange } from '@/components/ui/Motion';
+import { useAuth } from '@/features/auth/AuthContext';
 import { triggerTapHaptic } from '@/lib/haptics';
 import { selectCartCount, useCartStore } from '@/store/cartStore';
 import { AppRadius, AppShadows, AppSpacing } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import { useResponsive } from '@/theme/useResponsive';
+import { isDeliveryUserRole } from '@/types/database';
 
 type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>>[0];
 type TabRouteName = 'index' | 'search' | 'orders' | 'profile';
@@ -149,6 +151,12 @@ function CustomTabBar({ state, descriptors, emitter, navigateToTab, insets }: Ta
 }
 
 export default function TabsLayout() {
+  const { user, profile } = useAuth();
+
+  if (user && isDeliveryUserRole(profile?.role)) {
+    return <Redirect href={'/(delivery)' as Href} />;
+  }
+
   return (
     <Tabs
       tabBar={(props) => <CustomTabBar {...props} />}

@@ -21,6 +21,24 @@ jest.mock('expo-notifications', () => ({
   getLastNotificationResponseAsync: jest.fn(async () => null),
 }));
 
+jest.mock('expo-location', () => ({
+  Accuracy: { Balanced: 3, High: 4 },
+  hasServicesEnabledAsync: jest.fn(async () => true),
+  getForegroundPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
+  requestForegroundPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
+  getCurrentPositionAsync: jest.fn(async () => ({
+    coords: {
+      latitude: 19.076,
+      longitude: 72.8777,
+      heading: 0,
+      speed: 0,
+      accuracy: 10,
+    },
+    timestamp: Date.now(),
+  })),
+  watchPositionAsync: jest.fn(async () => ({ remove: jest.fn() })),
+}));
+
 jest.mock('react-native-maps', () => {
   const React = require('react');
   const { View } = require('react-native');

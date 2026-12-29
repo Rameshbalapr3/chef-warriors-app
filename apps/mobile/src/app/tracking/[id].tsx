@@ -11,6 +11,11 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews
 import { StatusPill } from '@/components/ui/StatusPill';
 import { useAuth } from '@/features/auth/AuthContext';
 import { RequireAuth } from '@/features/auth/RequireAuth';
+import {
+  DELIVERY_ASSIGNMENT_STATUS_LABELS,
+  calculateHaversineKm,
+  estimateDeliveryMinutesFromDistance,
+} from '@/features/delivery/deliveryStatus';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
 import {
   ORDER_STATUS_META,
@@ -18,6 +23,7 @@ import {
 } from '@/features/orders/orderStatus';
 import { useOrderDetailRealtime } from '@/features/orders/useOrderRealtime';
 import { TrackingMap } from '@/features/tracking/TrackingMap';
+import { fetchCustomerDeliveryOtp } from '@/services/deliveryService';
 import { fetchOrderDetail } from '@/services/orderService';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
@@ -44,9 +50,21 @@ export default function TrackingScreen() {
   const handleRealtimeRefresh = useCallback(() => {
     if (!id || !userId) return;
     void qc.invalidateQueries({ queryKey: ['order-detail', id, userId] });
+    void qc.invalidateQueries({ queryKey: ['customer-delivery-otp', id, userId] });
   }, [id, qc, userId]);
 
   useOrderDetailRealtime(id, userId, handleRealtimeRefresh);
+
+  const order = detailQuery.data?.order;
+  const history = detailQuery.data?.history ?? [];
+  const driverLocation = detailQuery.data?.latestDriverLocation ?? null;
+  const deliveryAssignment = detailQuery.data?.deliveryAssignment ?? null;
+
+  const otpQuery = useQuery({
+    queryKey: ['customer-delivery-otp', id, userId],
+    queryFn: () => fetchCustomerDeliveryOtp(id!),
+    enabled: Boolean(id && userId && order?.status === 'out_for_delivery'),
+  });
 
   if (!user) {
     return <RequireAuth redirectTo={id ? `/tracking/${id}` : '/(tabs)/orders'}>{null}</RequireAuth>;
@@ -70,10 +88,6 @@ export default function TrackingScreen() {
       </ScreenContainer>
     );
   }
-
-  const order = detailQuery.data?.order;
-  const history = detailQuery.data?.history ?? [];
-  const driverLocation = detailQuery.data?.latestDriverLocation ?? null;
 
   if (!order || order.user_id !== user.id) {
     return (
@@ -109,6 +123,18 @@ export default function TrackingScreen() {
   const completedStagesCount = stages.filter((s) => s.completed).length;
   const trackingProgressPercent =
     stages.length > 0 ? Math.round((completedStagesCount / stages.length) * 100) : 0;
+
+  // Honest ETA: computed ONLY when order is out for delivery AND fresh GPS + destination coords exist
+  const liveDistanceKm =
+    order.status === 'out_for_delivery' && driverLocation && destinationCoords
+      ? calculateHaversineKm(
+          driverLocation.latitude,
+          driverLocation.longitude,
+          destinationCoords.latitude,
+          destinationCoords.longitude,
+        )
+      : null;
+  const reliableEtaMinutes = estimateDeliveryMinutesFromDistance(liveDistanceKm);
 
   const addressParts = [
     order.address_snapshot.address_line.replace(/\n+/g, ', '),
@@ -178,6 +204,41 @@ export default function TrackingScreen() {
           <Text style={[styles.updatedText, { color: colors.textSecondary }]}>
             Last updated: {new Date(lastUpdatedAt).toLocaleString()}
           </Text>
+          {reliableEtaMinutes !== null ? (
+            <Text style={[styles.updatedText, { color: colors.success, fontWeight: '700' }]}>
+              Estimated arrival: ~{reliableEtaMinutes} mins ({liveDistanceKm} km away)
+            </Text>
+          ) : null}
+          {deliveryAssignment?.driver_name_snapshot && !terminalEvent ? (
+            <View
+              style={[
+                styles.honestBanner,
+                { backgroundColor: colors.surfaceTint, borderColor: colors.border },
+              ]}>
+              <Ionicons name="bicycle-outline" size={18} color={colors.primary} />
+              <Text style={[styles.honestText, { color: colors.text }]}>
+                Partner: {deliveryAssignment.driver_name_snapshot} •{' '}
+                {DELIVERY_ASSIGNMENT_STATUS_LABELS[deliveryAssignment.status]}
+              </Text>
+            </View>
+          ) : null}
+          {order.status === 'out_for_delivery' && otpQuery.data?.available && otpQuery.data.otp ? (
+            <View
+              style={[
+                styles.honestBanner,
+                { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+              ]}>
+              <Ionicons name="key-outline" size={18} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.honestText, { color: colors.text, fontWeight: '800' }]}>
+                  Delivery OTP: {otpQuery.data.otp}
+                </Text>
+                <Text style={[styles.updatedText, { color: colors.textSecondary }]}>
+                  Share this OTP with your delivery partner at handover.
+                </Text>
+              </View>
+            </View>
+          ) : null}
           {terminalEvent?.reason ? (
             <Text style={[styles.reasonText, { color: colors.danger }]}>
               Reason: {terminalEvent.reason}

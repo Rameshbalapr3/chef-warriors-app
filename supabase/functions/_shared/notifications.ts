@@ -53,7 +53,8 @@ const STATUS_TEMPLATES: Record<
   },
   out_for_delivery: {
     label: 'Out for Delivery',
-    message: 'Your order is on the way to your delivery address.',
+    message:
+      'Your order is on the way. Open Live Tracking in the app to view your 6-digit delivery OTP.',
     targetScreen: 'tracking',
   },
   delivered: {
@@ -126,6 +127,15 @@ export interface ExpoPushTicket {
   details?: { error?: string };
 }
 
+export interface GenericExpoPushMessage {
+  to: string;
+  sound: 'default';
+  title: string;
+  body: string;
+  channelId: 'orders';
+  data: Record<string, unknown>;
+}
+
 export type ExpoSendFn = (params: {
   messages: Array<{
     to: string;
@@ -135,6 +145,11 @@ export type ExpoSendFn = (params: {
     channelId: 'orders';
     data: BuiltOrderNotification['data'];
   }>;
+  expoAccessToken: string | null;
+}) => Promise<ExpoPushTicket[]>;
+
+export type GenericExpoSendFn = (params: {
+  messages: GenericExpoPushMessage[];
   expoAccessToken: string | null;
 }) => Promise<ExpoPushTicket[]>;
 
@@ -305,6 +320,219 @@ export async function dispatchOrderStatusNotification(params: {
   const okCount = tickets.filter((t) => t.status === 'ok').length;
   return {
     sentCount: okCount,
+    deduplicated: false,
+    payload: built,
+  };
+}
+
+export type DeliveryNotificationEventType =
+  | 'delivery_assigned'
+  | 'assignment_accepted'
+  | 'assignment_rejected'
+  | 'started_pickup'
+  | 'order_picked_up'
+  | 'reached_customer'
+  | 'delivery_failed'
+  | 'assignment_cancelled';
+
+export interface BuiltDeliveryNotification {
+  title: string;
+  body: string;
+  data: {
+    category: 'delivery';
+    event: DeliveryNotificationEventType;
+    orderId: string;
+    orderNumber: string;
+    assignmentId: string;
+    restaurantName: string;
+    targetScreen: 'delivery_detail' | 'tracking' | 'order_detail';
+  };
+}
+
+const DELIVERY_EVENT_TEMPLATES: Record<
+  DeliveryNotificationEventType,
+  {
+    titleLabel: string;
+    message: string;
+    targetScreen: 'delivery_detail' | 'tracking' | 'order_detail';
+  }
+> = {
+  delivery_assigned: {
+    titleLabel: 'New Delivery Assigned',
+    message: 'You have been assigned a new delivery. Open the app to accept or reject.',
+    targetScreen: 'delivery_detail',
+  },
+  assignment_accepted: {
+    titleLabel: 'Delivery Partner Assigned',
+    message: 'A delivery partner has accepted your order and is heading to the kitchen.',
+    targetScreen: 'tracking',
+  },
+  assignment_rejected: {
+    titleLabel: 'Delivery Reassignment Needed',
+    message: 'Assigned delivery partner rejected the assignment.',
+    targetScreen: 'order_detail',
+  },
+  started_pickup: {
+    titleLabel: 'Partner At Restaurant',
+    message: 'Your delivery partner has arrived at the restaurant for pickup.',
+    targetScreen: 'tracking',
+  },
+  order_picked_up: {
+    titleLabel: 'Order Picked Up',
+    message: 'Your delivery partner has picked up your order and is preparing to depart.',
+    targetScreen: 'tracking',
+  },
+  reached_customer: {
+    titleLabel: 'Partner Has Arrived',
+    message: 'Your delivery partner has reached your location. Please share your delivery OTP.',
+    targetScreen: 'tracking',
+  },
+  delivery_failed: {
+    titleLabel: 'Delivery Attempt Issue',
+    message: 'Your delivery could not be completed. Support/admin will assist shortly.',
+    targetScreen: 'tracking',
+  },
+  assignment_cancelled: {
+    titleLabel: 'Assignment Cancelled',
+    message: 'This delivery assignment has been cancelled by restaurant admin.',
+    targetScreen: 'delivery_detail',
+  },
+};
+
+export function buildDeliveryNotificationContent(params: {
+  restaurantName: string;
+  event: DeliveryNotificationEventType;
+  orderId: string;
+  orderNumber: string;
+  assignmentId: string;
+  reason?: string | null;
+}): BuiltDeliveryNotification {
+  const safeRestaurant = params.restaurantName.trim() || 'Chef Warriors';
+  const template = DELIVERY_EVENT_TEMPLATES[params.event];
+  const reasonSuffix = params.reason?.trim() ? ` (${params.reason.trim()})` : '';
+
+  return {
+    title: `${safeRestaurant} • ${template.titleLabel}`,
+    body: `Order ${params.orderNumber}: ${template.message}${reasonSuffix}`,
+    data: {
+      category: 'delivery',
+      event: params.event,
+      orderId: params.orderId,
+      orderNumber: params.orderNumber,
+      assignmentId: params.assignmentId,
+      restaurantName: safeRestaurant,
+      targetScreen: template.targetScreen,
+    },
+  };
+}
+
+export async function dispatchDeliveryNotification(params: {
+  serviceClient: ServiceDbClient;
+  recipientUserIds: string[];
+  event: DeliveryNotificationEventType;
+  orderId: string;
+  orderNumber: string;
+  assignmentId: string;
+  dedupSuffix?: string;
+  reason?: string | null;
+  expoAccessToken?: string | null;
+  sendToExpo?: GenericExpoSendFn;
+  sentEventKeys?: Set<string>;
+}): Promise<{
+  sentCount: number;
+  deduplicated: boolean;
+  reason?: string;
+  payload?: BuiltDeliveryNotification;
+}> {
+  const {
+    serviceClient,
+    recipientUserIds,
+    event,
+    orderId,
+    orderNumber,
+    assignmentId,
+    dedupSuffix = '',
+    reason = null,
+    expoAccessToken = null,
+    sendToExpo = defaultSendToExpoPushApi as unknown as GenericExpoSendFn,
+    sentEventKeys = recentNotificationEventKeys,
+  } = params;
+
+  const uniqueRecipients = Array.from(new Set(recipientUserIds.filter(Boolean)));
+  if (uniqueRecipients.length === 0) {
+    return { sentCount: 0, deduplicated: false, reason: 'no_recipients' };
+  }
+
+  const dedupKey = `delivery:${assignmentId}:${event}:${uniqueRecipients.join(',')}:${dedupSuffix}`;
+  if (sentEventKeys.has(dedupKey)) {
+    return { sentCount: 0, deduplicated: true, reason: 'duplicate_delivery_event' };
+  }
+
+  const { data: settings } = (await serviceClient
+    .from('restaurant_settings')
+    .select('name')
+    .eq('singleton_key', true)
+    .maybeSingle()) as { data: { name: string } | null };
+
+  const built = buildDeliveryNotificationContent({
+    restaurantName: settings?.name ?? 'Chef Warriors',
+    event,
+    orderId,
+    orderNumber,
+    assignmentId,
+    reason,
+  });
+
+  const { data: tokens, error: tokenErr } = (await serviceClient
+    .from('customer_push_tokens')
+    .select('id, expo_push_token')
+    .in('user_id', uniqueRecipients)
+    .eq('is_active', true)) as {
+    data: Array<{ id: string; expo_push_token: string }> | null;
+    error: unknown;
+  };
+
+  if (tokenErr) {
+    throw new Error('Failed to load active push tokens for delivery notification.');
+  }
+
+  const activeValidTokens = (tokens ?? []).filter((t) => isValidExpoPushToken(t.expo_push_token));
+  if (activeValidTokens.length === 0) {
+    return { sentCount: 0, deduplicated: false, reason: 'no_active_tokens', payload: built };
+  }
+
+  const messages: GenericExpoPushMessage[] = activeValidTokens.map((t) => ({
+    to: t.expo_push_token.trim(),
+    sound: 'default',
+    title: built.title,
+    body: built.body,
+    channelId: 'orders',
+    data: built.data,
+  }));
+
+  const tickets = await sendToExpo({ messages, expoAccessToken });
+  const staleTokenIds: string[] = [];
+  tickets.forEach((ticket, idx) => {
+    if (ticket?.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
+      const tokenRow = activeValidTokens[idx];
+      if (tokenRow) staleTokenIds.push(tokenRow.id);
+    }
+  });
+
+  if (staleTokenIds.length > 0) {
+    await serviceClient
+      .from('customer_push_tokens')
+      .update({ is_active: false })
+      .in('id', staleTokenIds);
+  }
+
+  if (sentEventKeys.size > 500) {
+    sentEventKeys.clear();
+  }
+  sentEventKeys.add(dedupKey);
+
+  return {
+    sentCount: tickets.filter((t) => t.status === 'ok').length,
     deduplicated: false,
     payload: built,
   };

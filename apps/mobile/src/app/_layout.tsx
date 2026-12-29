@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { router, Stack, usePathname } from 'expo-router';
+import { router, Stack, usePathname, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef, useState } from 'react';
@@ -13,19 +13,21 @@ import { useNotificationSetup } from '@/features/notifications/useNotificationSe
 import { queryClient } from '@/lib/queryClient';
 import { useUiStore } from '@/store/uiStore';
 import { useAppTheme } from '@/theme/useAppTheme';
+import { isDeliveryUserRole } from '@/types/database';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const isTestEnv = typeof process !== 'undefined' && typeof process.env?.JEST_WORKER_ID === 'string';
 
 function RootNavigator() {
-  const { isLoading, isPasswordRecovery, user } = useAuth();
+  const { isLoading, isPasswordRecovery, user, profile } = useAuth();
   const { colors, isDark } = useAppTheme();
   const pathname = usePathname();
   const hasHydrated = useUiStore((s) => s.hasHydrated);
   const hasCompletedOnboarding = useUiStore((s) => s.hasCompletedOnboarding);
   const [splashDone, setSplashDone] = useState(isTestEnv);
   const checkedOnboardingRef = useRef(false);
+  const isDeliveryPartner = Boolean(user && isDeliveryUserRole(profile?.role));
 
   useNotificationSetup();
   useMenuRealtimeSync();
@@ -41,6 +43,19 @@ function RootNavigator() {
       router.replace('/(auth)/reset-password');
     }
   }, [isPasswordRecovery]);
+
+  useEffect(() => {
+    if (isTestEnv || isLoading || isPasswordRecovery || !isDeliveryPartner) return;
+    if (
+      pathname === '/' ||
+      pathname === '/index' ||
+      pathname.startsWith('/onboarding') ||
+      pathname.startsWith('/(auth)') ||
+      pathname.startsWith('/sign-in')
+    ) {
+      router.replace('/(delivery)' as Href);
+    }
+  }, [isDeliveryPartner, isLoading, isPasswordRecovery, pathname]);
 
   useEffect(() => {
     if (checkedOnboardingRef.current) return;
@@ -66,6 +81,8 @@ function RootNavigator() {
           contentStyle: { backgroundColor: colors.background },
         }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="(delivery)" options={{ headerShown: false }} />
+        <Stack.Screen name="delivery/[id]" options={{ title: 'Delivery Workflow' }} />
         <Stack.Screen name="onboarding" options={{ headerShown: false }} />
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />
         <Stack.Screen name="product/[id]" options={{ title: 'Customize Dish' }} />

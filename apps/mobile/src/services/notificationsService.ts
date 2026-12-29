@@ -26,9 +26,15 @@ export interface PushRegistrationResult {
 }
 
 export interface ParsedNotificationNavigation {
-  category: 'order' | 'security';
+  category: 'order' | 'security' | 'delivery';
   orderId: string | null;
-  pathname: '/tracking/[id]' | '/order/[id]' | '/(tabs)/orders' | '/(tabs)/profile';
+  pathname:
+    | '/tracking/[id]'
+    | '/order/[id]'
+    | '/delivery/[id]'
+    | '/(delivery)'
+    | '/(tabs)/orders'
+    | '/(tabs)/profile';
   params?: { id: string };
 }
 
@@ -67,6 +73,23 @@ export function parseOrderNotificationTarget(
   }
 
   const rawOrderId = typeof rawData?.orderId === 'string' ? rawData.orderId.trim() : '';
+
+  if (rawData?.category === 'delivery' && rawData?.targetScreen === 'delivery_detail') {
+    if (!UUID_REGEX.test(rawOrderId)) {
+      return {
+        category: 'delivery',
+        orderId: null,
+        pathname: '/(delivery)',
+      };
+    }
+    return {
+      category: 'delivery',
+      orderId: rawOrderId,
+      pathname: '/delivery/[id]',
+      params: { id: rawOrderId },
+    };
+  }
+
   if (!UUID_REGEX.test(rawOrderId)) {
     return {
       category: 'order',
@@ -91,6 +114,8 @@ export async function buildAuthProtectedNotificationRoute(
   pathname:
     | '/tracking/[id]'
     | '/order/[id]'
+    | '/delivery/[id]'
+    | '/(delivery)'
     | '/(tabs)/orders'
     | '/(tabs)/profile'
     | '/(auth)/sign-in';
@@ -105,7 +130,9 @@ export async function buildAuthProtectedNotificationRoute(
   const redirectPath = target.orderId
     ? target.pathname === '/order/[id]'
       ? `/order/${target.orderId}`
-      : `/tracking/${target.orderId}`
+      : target.pathname === '/delivery/[id]'
+        ? `/delivery/${target.orderId}`
+        : `/tracking/${target.orderId}`
     : target.pathname;
 
   return {

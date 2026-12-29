@@ -3,6 +3,25 @@ export type UserRole = 'customer' | 'driver' | 'admin' | 'kitchen_staff';
 export function isStaffUserRole(role: UserRole | null | undefined): role is 'admin' | 'kitchen_staff' {
   return role === 'admin' || role === 'kitchen_staff';
 }
+
+export function isDeliveryUserRole(role: UserRole | null | undefined): role is 'driver' {
+  return role === 'driver';
+}
+
+export type DeliveryAvailabilityStatus = 'offline' | 'available' | 'busy';
+
+export type DeliveryAssignmentStatus =
+  | 'pending_assignment'
+  | 'assigned'
+  | 'accepted'
+  | 'rejected'
+  | 'reached_restaurant'
+  | 'picked_up'
+  | 'out_for_delivery'
+  | 'reached_customer'
+  | 'delivered'
+  | 'failed'
+  | 'cancelled';
 export type DietaryLabel = 'veg' | 'non_veg' | 'egg' | 'vegan';
 export type DiscountType = 'percentage' | 'flat_paise';
 export type PaymentMethod = 'cod' | 'razorpay';
@@ -303,4 +322,65 @@ export interface CustomerPushToken {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface DeliveryStaffProfile {
+  user_id: string;
+  availability_status: DeliveryAvailabilityStatus;
+  is_active: boolean;
+  vehicle_type: string | null;
+  vehicle_number: string | null;
+  active_order_id: string | null;
+  current_latitude: number | null;
+  current_longitude: number | null;
+  location_updated_at: string | null;
+  last_active_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeliveryAssignment {
+  id: string;
+  order_id: string;
+  driver_id: string | null;
+  driver_name_snapshot: string | null;
+  assigned_by: string | null;
+  status: DeliveryAssignmentStatus;
+  assigned_at: string | null;
+  accepted_at: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
+  reached_restaurant_at: string | null;
+  picked_up_at: string | null;
+  out_for_delivery_at: string | null;
+  reached_customer_at: string | null;
+  delivered_at: string | null;
+  failed_at: string | null;
+  failure_reason: string | null;
+  cancelled_at: string | null;
+  cancellation_reason: string | null;
+  attempt_count: number;
+  estimated_distance_km: number | null;
+  estimated_eta_minutes: number | null;
+  otp_required: boolean;
+  otp_expires_at: string | null;
+  otp_verified_at: string | null;
+  delivery_proof_note: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeliveryStatusHistory {
+  id: string;
+  delivery_assignment_id: string;
+  order_id: string;
+  old_status: string | null;
+  new_status: string;
+  actor_id: string | null;
+  actor_role: string;
+  note: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  created_at: string;
 }

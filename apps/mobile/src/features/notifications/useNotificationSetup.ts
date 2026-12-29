@@ -60,9 +60,11 @@ export function useNotificationSetup() {
       const target = parseOrderNotificationTarget(rawData);
       if (target.orderId) {
         void qc.invalidateQueries({ queryKey: ['order-detail', target.orderId] });
+        void qc.invalidateQueries({ queryKey: ['delivery-detail', target.orderId] });
       }
       if (userId) {
         void qc.invalidateQueries({ queryKey: ['orders', userId] });
+        void qc.invalidateQueries({ queryKey: ['delivery-assignments', userId] });
       }
     });
 
@@ -95,7 +97,11 @@ export function useNotificationSetup() {
 
       if (navTarget.params) {
         router.push({
-          pathname: navTarget.pathname as '/tracking/[id]' | '/order/[id]' | '/(auth)/sign-in',
+          pathname: navTarget.pathname as
+            | '/tracking/[id]'
+            | '/order/[id]'
+            | '/delivery/[id]'
+            | '/(auth)/sign-in',
           params: navTarget.params,
         } as never);
       } else {

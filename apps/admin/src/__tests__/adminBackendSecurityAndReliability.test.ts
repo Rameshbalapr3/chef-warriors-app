@@ -594,6 +594,7 @@ describe('Phase A2 — Admin Environment, Authorization, CRUD & Order Workflow S
       ],
       order_items: [] as Record<string, unknown>[],
       order_status_history: [] as Record<string, unknown>[],
+      delivery_assignments: [] as Record<string, unknown>[],
       payments: [{ id: 'pay-1', order_id: ORDER_ID, provider: 'razorpay', status: 'captured' }],
       restaurant_settings: [{ singleton_key: true, name: 'Chef Warriors' }],
       customer_push_tokens: [] as Record<string, unknown>[],

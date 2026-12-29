@@ -8,6 +8,7 @@ import {
   Menu,
   Settings,
   Tag,
+  Truck,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
@@ -112,6 +113,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </Link>
           {staffProfile?.role === 'admin' ? (
             <>
+              <Link
+                href="/deliveries"
+                onClick={() => setDrawerOpen(false)}
+                className={`admin-nav-link ${pathname.startsWith('/deliveries') ? 'active' : ''}`}>
+                <Truck size={17} />
+                <span>Delivery Management</span>
+              </Link>
               <Link
                 href="/menu"
                 onClick={() => setDrawerOpen(false)}

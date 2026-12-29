@@ -9,12 +9,17 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/expo.icon",
-      "bundleIdentifier": "com.chefwarriors.customer.placeholder"
+      "bundleIdentifier": "com.chefwarriors.customer.placeholder",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Chef Warriors uses your location during active deliveries so customers and kitchen staff can track your route."
+      }
     },
     "android": {
       "package": "com.chefwarriors.customer.placeholder",
       "permissions": [
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#FFF2E8",
@@ -44,6 +49,12 @@
         {
           "color": "#E85D04",
           "defaultChannel": "orders"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Chef Warriors uses your GPS location only during active deliveries."
         }
       ]
     ],

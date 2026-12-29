@@ -140,6 +140,49 @@ export async function handleUpdateOrderStatusRequest(
       );
     }
 
+    // Prevent Admin from bypassing an active Delivery Staff assignment / OTP handoff (strict fail-closed)
+    if (requestedStatus === 'out_for_delivery' || requestedStatus === 'delivered') {
+      try {
+        const { data: activeAssign, error: assignCheckErr } = (await serviceClient
+          .from('delivery_assignments')
+          .select('id, status, driver_id')
+          .eq('order_id', existingOrder.id)
+          .maybeSingle()) as {
+          data: { id: string; status: string; driver_id: string | null } | null;
+          error: unknown;
+        };
+
+        if (assignCheckErr) {
+          console.error('Active delivery assignment check failed:', assignCheckErr);
+          return errorResponse(
+            'DELIVERY_ASSIGNMENT_CHECK_FAILED',
+            'Unable to verify active delivery assignment state right now.',
+            500,
+          );
+        }
+
+        if (
+          activeAssign &&
+          activeAssign.status !== 'cancelled' &&
+          activeAssign.status !== 'rejected' &&
+          activeAssign.status !== 'pending_assignment'
+        ) {
+          return errorResponse(
+            'ACTIVE_DELIVERY_ASSIGNMENT_EXISTS',
+            'This order has an active Delivery Staff assignment. Use the Delivery Management workflow and customer OTP verification instead of updating order status directly.',
+            409,
+          );
+        }
+      } catch (assignCheckErr) {
+        console.error('Active delivery assignment check threw:', assignCheckErr);
+        return errorResponse(
+          'DELIVERY_ASSIGNMENT_CHECK_FAILED',
+          'Unable to verify active delivery assignment state right now.',
+          500,
+        );
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const updateFields: Record<string, unknown> = {
       status: requestedStatus,
@@ -225,6 +268,83 @@ export async function handleUpdateOrderStatusRequest(
         'Order updated, but status history recording failed.',
         500,
       );
+    }
+
+    // Keep any active delivery assignment in sync when an order is cancelled or rejected
+    if (requestedStatus === 'cancelled' || requestedStatus === 'rejected') {
+      try {
+        const { data: activeAssign } = (await serviceClient
+          .from('delivery_assignments')
+          .select('id, driver_id, status')
+          .eq('order_id', existingOrder.id)
+          .maybeSingle()) as {
+          data: { id: string; driver_id: string | null; status: string } | null;
+        };
+
+        if (
+          activeAssign &&
+          activeAssign.status !== 'delivered' &&
+          activeAssign.status !== 'cancelled'
+        ) {
+          await serviceClient
+            .from('delivery_assignments')
+            .update({
+              status: 'cancelled',
+              cancelled_at: nowIso,
+              cancellation_reason: noteText ?? `Order ${requestedStatus} by ${callerProfile.role}`,
+            })
+            .eq('id', activeAssign.id);
+
+          if (activeAssign.driver_id) {
+            const { data: staffRow } = (await serviceClient
+              .from('delivery_staff_profiles')
+              .select('availability_status, active_order_id')
+              .eq('user_id', activeAssign.driver_id)
+              .maybeSingle()) as {
+              data: { availability_status: string; active_order_id: string | null } | null;
+            };
+            if (staffRow && staffRow.active_order_id === existingOrder.id) {
+              await serviceClient
+                .from('delivery_staff_profiles')
+                .update({
+                  availability_status:
+                    staffRow.availability_status === 'offline' ? 'offline' : 'available',
+                  active_order_id: null,
+                })
+                .eq('user_id', activeAssign.driver_id);
+            }
+          }
+
+          await serviceClient.from('delivery_assignment_history').insert({
+            delivery_assignment_id: activeAssign.id,
+            order_id: existingOrder.id,
+            driver_id: activeAssign.driver_id,
+            previous_driver_id: activeAssign.driver_id,
+            action: 'cancelled',
+            actor_id: user.id,
+            actor_role: callerProfile.role,
+            reason: noteText ?? `Order ${requestedStatus}`,
+          });
+
+          await serviceClient.from('delivery_status_history').insert({
+            delivery_assignment_id: activeAssign.id,
+            order_id: existingOrder.id,
+            old_status: activeAssign.status,
+            new_status: 'cancelled',
+            actor_id: user.id,
+            actor_role: callerProfile.role,
+            note: noteText ?? `Order ${requestedStatus}`,
+          });
+        }
+
+        // Immediately expire any unverified delivery OTP secrets when an order is cancelled or rejected
+        await serviceClient
+          .from('delivery_otp_secrets')
+          .update({ expires_at: nowIso })
+          .eq('order_id', existingOrder.id);
+      } catch (syncErr) {
+        console.warn('Non-blocking delivery assignment cancellation sync warning:', syncErr);
+      }
     }
 
     let notificationResult: {

@@ -135,6 +135,18 @@ export function useOrderDetailRealtime(
           onRefreshRef.current();
         },
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'delivery_assignments',
+          filter: `order_id=eq.${orderId}`,
+        },
+        () => {
+          onRefreshRef.current();
+        },
+      )
       .subscribe();
 
     return () => {

@@ -1,5 +1,6 @@
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import type {
+  DeliveryAssignment,
   DriverLocation,
   Order,
   OrderStatusHistory,
@@ -312,9 +313,15 @@ export async function fetchOrderDetail(
   order: Order | null;
   history: OrderStatusHistory[];
   latestDriverLocation: DriverLocation | null;
+  deliveryAssignment?: DeliveryAssignment | null;
 }> {
   if (!isSupabaseConfigured() || !orderId) {
-    return { order: null, history: [], latestDriverLocation: null };
+    return {
+      order: null,
+      history: [],
+      latestDriverLocation: null,
+      deliveryAssignment: null,
+    };
   }
 
   let orderQuery = supabase.from('orders').select('*, order_items(*)').eq('id', orderId);
@@ -327,10 +334,15 @@ export async function fetchOrderDetail(
 
   const order = orderRes.data;
   if (!order || (userId && order.user_id !== userId)) {
-    return { order: null, history: [], latestDriverLocation: null };
+    return {
+      order: null,
+      history: [],
+      latestDriverLocation: null,
+      deliveryAssignment: null,
+    };
   }
 
-  const [historyRes, locRes] = await Promise.all([
+  const [historyRes, locRes, assignRes] = await Promise.all([
     supabase
       .from('order_status_history')
       .select('*')
@@ -343,6 +355,11 @@ export async function fetchOrderDetail(
       .order('recorded_at', { ascending: false })
       .limit(1)
       .maybeSingle<DriverLocation>(),
+    supabase
+      .from('delivery_assignments')
+      .select('*')
+      .eq('order_id', orderId)
+      .maybeSingle<DeliveryAssignment>(),
   ]);
 
   if (historyRes.error) throw historyRes.error;
@@ -351,5 +368,6 @@ export async function fetchOrderDetail(
     order,
     history: (historyRes.data ?? []) as OrderStatusHistory[],
     latestDriverLocation: locRes.error ? null : locRes.data,
+    deliveryAssignment: assignRes.error ? null : assignRes.data,
   };
 }
