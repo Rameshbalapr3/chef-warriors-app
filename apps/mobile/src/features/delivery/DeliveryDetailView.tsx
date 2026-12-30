@@ -15,19 +15,22 @@ import { AppInput } from '@/components/ui/AppInput';
 import { AnimatedProgressBar, FadeInView } from '@/components/ui/Motion';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { StatusPill } from '@/components/ui/StatusPill';
+import { SwipeToConfirm } from '@/components/ui/SwipeToConfirm';
 import {
   DELIVERY_ASSIGNMENT_STATUS_LABELS,
   DELIVERY_STATUS_TONE,
   DELIVERY_STEPPER_STAGES,
   buildExternalMapsUrl,
+  calculateHaversineKm,
   getNextDeliveryStaffAction,
   isActiveDeliveryAssignmentStatus,
+  isValidCoordinatePair,
 } from '@/features/delivery/deliveryStatus';
 import { useDeliveryDetailTracker } from '@/features/delivery/DeliveryTrackerContext';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
 import { ORDER_STATUS_META } from '@/features/orders/orderStatus';
 import { formatPaise } from '@/lib/money';
-import { performDeliveryAction } from '@/services/deliveryService';
+import { performDeliveryAction, resendDeliveryOtpForOrder } from '@/services/deliveryService';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
 import type { DeliveryAssignment, DeliveryStatusHistory, Order } from '@/types/database';
@@ -59,6 +62,8 @@ export function DeliveryDetailView({
   });
 
   const [submitting, setSubmitting] = useState(false);
+  const [resendingOtp, setResendingOtp] = useState(false);
+  const [resendSuccessMsg, setResendSuccessMsg] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [otpModalOpen, setOtpModalOpen] = useState(false);
   const [otpInput, setOtpInput] = useState('');
@@ -274,6 +279,52 @@ export function DeliveryDetailView({
     </View>
   );
 
+  const destLat = order.address_snapshot.latitude;
+  const destLng = order.address_snapshot.longitude;
+  const customerDistanceKm =
+    tracker.lastCoords &&
+    typeof destLat === 'number' &&
+    typeof destLng === 'number' &&
+    isValidCoordinatePair(destLat, destLng)
+      ? calculateHaversineKm(
+          tracker.lastCoords.latitude,
+          tracker.lastCoords.longitude,
+          destLat,
+          destLng,
+        )
+      : null;
+
+  const isNearCustomer =
+    isActive &&
+    (assignment.status === 'out_for_delivery' || assignment.status === 'reached_customer') &&
+    customerDistanceKm !== null &&
+    customerDistanceKm <= 0.15;
+
+  const handleResendOtp = async () => {
+    if (resendingOtp) return;
+    setResendingOtp(true);
+    setErrorMessage(null);
+    setResendSuccessMsg(null);
+    try {
+      const result = await resendDeliveryOtpForOrder(order.id);
+      setResendSuccessMsg(
+        result.message || 'New Delivery OTP sent to customer Order Tracking screen.',
+      );
+      onRefresh();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to resend OTP right now.');
+    } finally {
+      setResendingOtp(false);
+    }
+  };
+
+  const useSwipeForPickup =
+    Boolean(quickPrimaryStep) &&
+    !quickPrimaryStep?.blockedReason &&
+    !quickPrimaryStep?.requiresOtp &&
+    (assignment.status === 'accepted' || assignment.status === 'reached_restaurant') &&
+    order.status === 'ready_for_pickup';
+
   const stickyFooter = quickPrimaryStep ? (
     <View
       style={[
@@ -293,19 +344,29 @@ export function DeliveryDetailView({
           </Text>
         </View>
       ) : null}
-      <AppButton
-        title={quickPrimaryStep.label}
-        disabled={submitting || Boolean(quickPrimaryStep.blockedReason)}
-        loading={submitting}
-        onPress={() => {
-          if (quickPrimaryStep.requiresOtp) {
-            setErrorMessage(null);
-            setOtpModalOpen(true);
-          } else {
-            void runActionSequence(quickPrimaryStep.actions);
-          }
-        }}
-      />
+      {useSwipeForPickup ? (
+        <SwipeToConfirm
+          title={`Slide to ${quickPrimaryStep.label} →`}
+          disabled={submitting}
+          loading={submitting}
+          onConfirm={() => void runActionSequence(quickPrimaryStep.actions)}
+        />
+      ) : (
+        <AppButton
+          title={quickPrimaryStep.label}
+          disabled={submitting || Boolean(quickPrimaryStep.blockedReason)}
+          loading={submitting}
+          onPress={() => {
+            if (quickPrimaryStep.requiresOtp) {
+              setErrorMessage(null);
+              setResendSuccessMsg(null);
+              setOtpModalOpen(true);
+            } else {
+              void runActionSequence(quickPrimaryStep.actions);
+            }
+          }}
+        />
+      )}
     </View>
   ) : undefined;
 
@@ -381,6 +442,19 @@ export function DeliveryDetailView({
               </Text>
             </View>
           )}
+
+          {isNearCustomer ? (
+            <View
+              style={[
+                styles.codBanner,
+                { backgroundColor: colors.successSoft, borderColor: colors.success },
+              ]}>
+              <Ionicons name="location" size={18} color={colors.success} />
+              <Text style={[styles.codText, { color: colors.text }]}>
+                Arriving at customer drop-off! Ready for OTP handover.
+              </Text>
+            </View>
+          ) : null}
         </View>
       </FadeInView>
 
@@ -595,6 +669,11 @@ export function DeliveryDetailView({
               onChangeText={setProofNote}
               placeholder="e.g., Handed directly to customer"
             />
+            {resendSuccessMsg ? (
+              <Text style={[styles.meta, { color: colors.success, fontWeight: '700' }]}>
+                {resendSuccessMsg}
+              </Text>
+            ) : null}
             {errorMessage ? (
               <View style={{ gap: 4 }}>
                 <Text style={[styles.meta, { color: colors.danger, fontWeight: '700' }]}>
@@ -602,11 +681,19 @@ export function DeliveryDetailView({
                 </Text>
                 {/expired|locked|unavailable|attempt/i.test(errorMessage) ? (
                   <Text style={[styles.meta, { color: colors.textSecondary }]}>
-                    Ask the customer to tap &ldquo;Generate New OTP&rdquo; on their Order Tracking screen.
+                    Tap &ldquo;Resend New OTP&rdquo; below to refresh it on the customer&apos;s screen.
                   </Text>
                 ) : null}
               </View>
             ) : null}
+            <AppButton
+              title="Resend New OTP to Customer"
+              variant="secondary"
+              size="sm"
+              loading={resendingOtp}
+              disabled={submitting || resendingOtp}
+              onPress={() => void handleResendOtp()}
+            />
             <View style={styles.quickBtnRow}>
               <AppButton
                 title="Cancel"

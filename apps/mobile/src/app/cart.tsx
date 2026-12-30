@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
@@ -11,8 +12,16 @@ import { QuantityStepper } from '@/components/ui/QuantityStepper';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { useRestaurantSettingsQuery } from '@/features/menu/hooks';
-import { calculateCartItemLineTotalPaise, formatPaise } from '@/lib/money';
-import { getRestaurantOpenStatus } from '@/services/menuService';
+import {
+  calculateCartItemLineTotalPaise,
+  formatPaise,
+  getEffectiveProductPricePaise,
+} from '@/lib/money';
+import {
+  fetchActiveProducts,
+  getRestaurantOpenStatus,
+  productRequiresCustomization,
+} from '@/services/menuService';
 import { selectCartCount, selectCartSubtotalPaise, useCartStore } from '@/store/cartStore';
 import { useUiStore } from '@/store/uiStore';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
@@ -31,11 +40,29 @@ export default function CartScreen() {
   const setAppliedCouponCode = useUiStore((s) => s.setAppliedCouponCode);
 
   const items = useCartStore((s) => s.items);
+  const addItem = useCartStore((s) => s.addItem);
   const hasHydrated = useCartStore((s) => s.hasHydrated);
   const hydrationError = useCartStore((s) => s.hydrationError);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   const removeItem = useCartStore((s) => s.removeItem);
   const clearCart = useCartStore((s) => s.clearCart);
+
+  const upsellQuery = useQuery({
+    queryKey: ['cart-upsell-products'],
+    queryFn: () => fetchActiveProducts(),
+  });
+
+  const upsellSuggestions = useMemo(() => {
+    const cartProductIds = new Set(items.map((i) => i.productId));
+    return (upsellQuery.data ?? [])
+      .filter(
+        (p) =>
+          p.is_available &&
+          !cartProductIds.has(p.id) &&
+          !productRequiresCustomization(p),
+      )
+      .slice(0, 4);
+  }, [items, upsellQuery.data]);
 
   const totalCount = selectCartCount(items);
   const subtotalPaise = selectCartSubtotalPaise(items);
@@ -434,6 +461,67 @@ export default function CartScreen() {
           </Text>
         </View>
       </View>
+
+      {upsellSuggestions.length > 0 ? (
+        <View
+          style={[
+            styles.summaryCard,
+            AppShadows.xs,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <Text style={[styles.heading, { color: colors.text, fontSize: 15 }]}>
+            Complete Your Meal
+          </Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.upsellRow}>
+            {upsellSuggestions.map((dish) => {
+              const pricePaise = getEffectiveProductPricePaise(dish);
+              return (
+                <View
+                  key={dish.id}
+                  style={[
+                    styles.upsellCard,
+                    { backgroundColor: colors.surfaceTint, borderColor: colors.border },
+                  ]}>
+                  <View style={styles.upsellTitleRow}>
+                    <DietaryBadge label={dish.dietary_label} size="sm" />
+                    <Text style={[styles.upsellName, { color: colors.text }]} numberOfLines={2}>
+                      {dish.name}
+                    </Text>
+                  </View>
+                  <View style={styles.upsellBottom}>
+                    <Text style={[styles.upsellPrice, { color: colors.text }]}>
+                      {formatPaise(pricePaise, currency)}
+                    </Text>
+                    <Pressable
+                      onPress={() =>
+                        addItem({
+                          productId: dish.id,
+                          productName: dish.name,
+                          imageUrl: dish.images?.[0] ?? null,
+                          dietaryLabel: dish.dietary_label,
+                          variantId: null,
+                          variantName: null,
+                          unitPricePaise: pricePaise,
+                          addons: [],
+                          quantity: 1,
+                          specialInstructions: '',
+                        })
+                      }
+                      accessibilityRole="button"
+                      accessibilityLabel={`Add ${dish.name} to cart`}
+                      style={[styles.upsellAddBtn, { backgroundColor: colors.primary }]}>
+                      <Text style={styles.upsellAddText}>+ Add</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
     </ScreenContainer>
   );
 }
@@ -690,5 +778,45 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     gap: AppSpacing.xs,
     width: '100%',
+  },
+  upsellRow: {
+    gap: AppSpacing.sm,
+  },
+  upsellCard: {
+    width: 168,
+    borderRadius: AppRadius.lg,
+    borderWidth: 1,
+    padding: AppSpacing.sm + 2,
+    justifyContent: 'space-between',
+    gap: AppSpacing.sm,
+  },
+  upsellTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 5,
+  },
+  upsellName: {
+    ...AppTypography.caption,
+    fontWeight: '700',
+    flex: 1,
+  },
+  upsellBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  upsellPrice: {
+    ...AppTypography.bodySmall,
+    fontWeight: '800',
+  },
+  upsellAddBtn: {
+    paddingHorizontal: AppSpacing.sm + 2,
+    paddingVertical: 5,
+    borderRadius: AppRadius.pill,
+  },
+  upsellAddText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '800',
   },
 });

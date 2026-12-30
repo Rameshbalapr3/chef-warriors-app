@@ -109,7 +109,7 @@ export default function DeliveryHistoryScreen() {
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
         <Text style={[styles.meta, { color: colors.textSecondary }]}>
-          Total COD Cash Collected ({pastDeliveries.filter((p) => p.assignment.status === 'delivered').length} trips)
+          COD Cash to Submit to Counter ({pastDeliveries.filter((p) => p.assignment.status === 'delivered').length} trips)
         </Text>
         <Text style={[styles.cashTotal, { color: colors.success }]}>
           {formatPaise(totalCashCollectedPaise)}

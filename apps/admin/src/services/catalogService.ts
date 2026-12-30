@@ -217,3 +217,37 @@ export async function deleteAdminCoupon(couponId: string): Promise<void> {
     method: 'DELETE',
   });
 }
+
+export interface KitchenStockProduct {
+  id: string;
+  name: string;
+  category_id: string;
+  dietary_label: 'veg' | 'non_veg' | 'egg';
+  is_available: boolean;
+  price_paise: number;
+  sort_order: number;
+}
+
+export interface KitchenStockCategory {
+  id: string;
+  name: string;
+  sort_order: number;
+}
+
+export async function fetchKitchenStock(): Promise<{
+  categories: KitchenStockCategory[];
+  products: KitchenStockProduct[];
+}> {
+  return apiJson('/api/menu/stock', { method: 'GET' });
+}
+
+export async function toggleKitchenDishStock(
+  id: string,
+  isAvailable: boolean,
+): Promise<KitchenStockProduct> {
+  const res = await apiJson<{ product: KitchenStockProduct }>('/api/menu/stock', {
+    method: 'PATCH',
+    body: JSON.stringify({ id, is_available: isAvailable }),
+  });
+  return res.product;
+}

@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import * as Location from 'expo-location';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { AppInput } from '@/components/ui/AppInput';
@@ -42,6 +43,8 @@ export default function AddressFormScreen() {
   const qc = useQueryClient();
   const setSelectedAddressId = useUiStore((s) => s.setSelectedAddressId);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState<string | null>(null);
 
   const existingQuery = useQuery({
     queryKey: ['address-detail', user?.id, id],
@@ -53,6 +56,7 @@ export default function AddressFormScreen() {
     control,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<AddressFormValues>({
     resolver: zodResolver(addressSchema),
@@ -68,6 +72,8 @@ export default function AddressFormScreen() {
       state: '',
       postalCode: '',
       deliveryInstructions: '',
+      latitude: null,
+      longitude: null,
       isDefault: true,
     },
   });
@@ -88,10 +94,92 @@ export default function AddressFormScreen() {
         state: addr.state,
         postalCode: addr.postal_code,
         deliveryInstructions: addr.delivery_instructions ?? '',
+        latitude: addr.latitude ?? null,
+        longitude: addr.longitude ?? null,
         isDefault: addr.is_default,
       });
     }
   }, [existingQuery.data, reset]);
+
+  const handleUseCurrentGps = async () => {
+    if (locatingGps) return;
+    setLocatingGps(true);
+    setServerError(null);
+    setGpsStatusMsg(null);
+    try {
+      let lat: number | null = null;
+      let lng: number | null = null;
+
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            timeout: 12000,
+          });
+        });
+        lat = pos.coords.latitude;
+        lng = pos.coords.longitude;
+      } else {
+        const perm = await Location.requestForegroundPermissionsAsync();
+        if (perm.status !== 'granted') {
+          setServerError('Location permission denied. Enter address manually below.');
+          return;
+        }
+        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        lat = pos.coords.latitude;
+        lng = pos.coords.longitude;
+      }
+
+      if (lat === null || lng === null) {
+        setServerError('Unable to capture GPS coordinates right now.');
+        return;
+      }
+
+      setValue('latitude', lat);
+      setValue('longitude', lng);
+
+      if (Platform.OS !== 'web') {
+        const rev = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
+        const hit = rev[0];
+        if (hit) {
+          if (hit.name || hit.street) {
+            setValue('addressLine1', [hit.name, hit.street].filter(Boolean).join(', '));
+          }
+          if (hit.district || hit.subregion) setValue('locality', hit.district ?? hit.subregion ?? '');
+          if (hit.city) setValue('city', hit.city);
+          if (hit.region) setValue('state', hit.region);
+          if (hit.postalCode && /^\d{6}$/.test(hit.postalCode)) setValue('postalCode', hit.postalCode);
+        }
+      } else if (typeof fetch === 'function') {
+        const resp = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`,
+        );
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            address?: Record<string, string | undefined>;
+            display_name?: string;
+          };
+          const a = data.address;
+          if (a) {
+            const street = [a.house_number, a.road].filter(Boolean).join(' ');
+            if (street) setValue('addressLine1', street);
+            const loc = a.suburb || a.neighbourhood || a.village || a.town;
+            if (loc) setValue('locality', loc);
+            const cityVal = a.city || a.town || a.state_district;
+            if (cityVal) setValue('city', cityVal);
+            if (a.state) setValue('state', a.state);
+            if (a.postcode && /^\d{6}$/.test(a.postcode)) setValue('postalCode', a.postcode);
+          }
+        }
+      }
+
+      setGpsStatusMsg(`GPS location captured (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+    } catch {
+      setServerError('Could not detect GPS location. You can type your address manually.');
+    } finally {
+      setLocatingGps(false);
+    }
+  };
 
   if (!user) {
     return <RequireAuth redirectTo="/address/form">{null}</RequireAuth>;
@@ -164,6 +252,30 @@ export default function AddressFormScreen() {
           <Text style={[styles.errorText, { color: colors.danger }]}>{serverError}</Text>
         </View>
       ) : null}
+
+      <View
+        style={[
+          styles.sectionCard,
+          AppShadows.xs,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <AppButton
+          title="Use Current GPS Location"
+          variant="secondary"
+          leftIcon="locate-outline"
+          loading={locatingGps}
+          onPress={() => void handleUseCurrentGps()}
+        />
+        {gpsStatusMsg ? (
+          <Text style={[styles.switchSub, { color: colors.success, fontWeight: '700' }]}>
+            {gpsStatusMsg}
+          </Text>
+        ) : (
+          <Text style={[styles.switchSub, { color: colors.textMuted }]}>
+            Auto-fills your street, locality, and PIN for accurate rider distance.
+          </Text>
+        )}
+      </View>
 
       <View
         style={[

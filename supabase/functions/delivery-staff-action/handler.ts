@@ -27,6 +27,7 @@ export type DeliveryStaffActionType =
   | 'picked_up'
   | 'out_for_delivery'
   | 'reached_customer'
+  | 'resend_otp'
   | 'complete_with_otp'
   | 'mark_failed';
 
@@ -206,7 +207,7 @@ export async function handleDeliveryStaffActionRequest(
       return jsonResponse({ staff_profile: insertedStaff }, 200);
     }
 
-    const nextStatus = ACTION_TO_TARGET_STATUS[body.action];
+    const nextStatus = body.action === 'resend_otp' ? 'delivered' : ACTION_TO_TARGET_STATUS[body.action];
     if (!nextStatus) {
       return errorResponse('INVALID_ACTION', 'Unsupported delivery staff action.');
     }
@@ -264,6 +265,74 @@ export async function handleDeliveryStaffActionRequest(
 
     if (orderErr || !orderRow) {
       return errorResponse('ORDER_NOT_FOUND', 'Associated order was not found.', 404);
+    }
+
+    // Allow the assigned driver to trigger OTP regeneration directly at the customer's doorstep
+    // without ever exposing the plaintext OTP to the driver.
+    if (body.action === 'resend_otp') {
+      if (
+        orderRow.status !== 'out_for_delivery' ||
+        (assignment.status !== 'out_for_delivery' && assignment.status !== 'reached_customer')
+      ) {
+        return errorResponse(
+          'OTP_RESEND_NOT_ALLOWED',
+          'OTP can only be resent while the order is out for delivery.',
+          409,
+        );
+      }
+
+      const secretKey = resolveDeliveryOtpSecret(deps.getOtpEncryptionSecret());
+      if (!secretKey) {
+        return errorResponse(
+          'OTP_SECRET_UNCONFIGURED',
+          'Delivery OTP encryption secret is not configured on the server.',
+          503,
+        );
+      }
+
+      const freshOtp = generateDeliveryOtp(6);
+      const otpSalt = generateOtpSalt();
+      const otpHash = hashDeliveryOtp(freshOtp, otpSalt);
+      const otpCiphertext = encryptOtpForCustomer({
+        otp: freshOtp,
+        assignmentId: assignment.id,
+        orderId: orderRow.id,
+        serverSecret: secretKey,
+      });
+      const expiresAt = new Date(Date.now() + OTP_TTL_HOURS * 60 * 60 * 1000).toISOString();
+
+      const { error: upsertErr } = await serviceClient.from('delivery_otp_secrets').upsert(
+        {
+          delivery_assignment_id: assignment.id,
+          order_id: orderRow.id,
+          otp_hash: otpHash,
+          otp_salt: otpSalt,
+          otp_ciphertext: otpCiphertext,
+          expires_at: expiresAt,
+          attempts: 0,
+          max_attempts: 5,
+          verified_at: null,
+        },
+        { onConflict: 'delivery_assignment_id' },
+      );
+
+      if (upsertErr) {
+        return errorResponse('OTP_RESEND_FAILED', 'Unable to resend delivery OTP right now.', 500);
+      }
+
+      await serviceClient
+        .from('delivery_assignments')
+        .update({ otp_expires_at: expiresAt, otp_verified_at: null })
+        .eq('id', assignment.id);
+
+      return jsonResponse(
+        {
+          resent: true,
+          expires_at: expiresAt,
+          message: 'A new Delivery OTP has been sent to the customer tracking screen.',
+        },
+        200,
+      );
     }
 
     const previousAssignmentStatus = assignment.status;

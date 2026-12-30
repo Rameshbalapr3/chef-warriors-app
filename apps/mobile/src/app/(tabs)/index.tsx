@@ -46,6 +46,7 @@ import {
   getTodayHoursSummary,
   productRequiresCustomization,
 } from '@/services/menuService';
+import { fetchOrdersPage } from '@/services/orderService';
 import { selectCartCount, selectCartSubtotalPaise, useCartStore } from '@/store/cartStore';
 import { useUiStore } from '@/store/uiStore';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
@@ -93,6 +94,11 @@ export default function HomeScreen() {
     queryFn: () => fetchAddresses(user!.id),
     enabled: Boolean(user?.id),
   });
+  const recentOrdersQuery = useQuery({
+    queryKey: ['orders-recent-home', user?.id],
+    queryFn: () => fetchOrdersPage({ userId: user!.id, offset: 0, limit: 3 }),
+    enabled: Boolean(user?.id),
+  });
 
   const items = useCartStore((s) => s.items);
   const addItem = useCartStore((s) => s.addItem);
@@ -116,10 +122,26 @@ export default function HomeScreen() {
   const cachedOrdersData = user?.id
     ? qc.getQueryData<InfiniteData<{ orders: Order[]; hasMore: boolean }>>(['orders', user.id])
     : undefined;
-  const activeOrder = useMemo(() => {
-    const allOrders = cachedOrdersData?.pages.flatMap((page) => page.orders) ?? [];
-    return allOrders.find((order) => isOrderActive(order.status)) ?? null;
-  }, [cachedOrdersData]);
+  const recentFetchedOrders = useMemo(() => recentOrdersQuery.data?.orders ?? [], [recentOrdersQuery.data]);
+  const combinedOrders = useMemo(() => {
+    const cached = cachedOrdersData?.pages.flatMap((page) => page.orders) ?? [];
+    return cached.length > 0 ? cached : recentFetchedOrders;
+  }, [cachedOrdersData, recentFetchedOrders]);
+  const activeOrder = useMemo(
+    () => combinedOrders.find((order) => isOrderActive(order.status)) ?? null,
+    [combinedOrders],
+  );
+  const lastReorderableOrder = useMemo(
+    () =>
+      combinedOrders.find(
+        (order) =>
+          order.status !== 'cancelled' &&
+          order.status !== 'rejected' &&
+          order.status !== 'payment_failed' &&
+          (order.order_items ?? []).some((oi) => Boolean(oi.product_id)),
+      ) ?? null,
+    [combinedOrders],
+  );
 
   const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
   const offers = useMemo(() => offersQuery.data ?? [], [offersQuery.data]);
@@ -185,6 +207,31 @@ export default function HomeScreen() {
     }
     return { simpleCartItemByProductId: simpleMap, totalCartQtyByProductId: totalMap };
   }, [items]);
+
+  const handleQuickReorder = () => {
+    if (!lastReorderableOrder) return;
+    for (const oi of lastReorderableOrder.order_items ?? []) {
+      if (!oi.product_id) continue;
+      addItem({
+        productId: oi.product_id,
+        productName: oi.product_name,
+        imageUrl: null,
+        dietaryLabel: oi.dietary_label,
+        variantId: oi.variant_id,
+        variantName: oi.variant_name,
+        unitPricePaise: oi.unit_price_paise,
+        addons: (oi.addons_snapshot ?? []).map((a) => ({
+          id: a.addon_id,
+          groupName: a.group_name,
+          name: a.name,
+          pricePaise: a.price_paise,
+        })),
+        quantity: oi.quantity,
+        specialInstructions: oi.special_instructions ?? undefined,
+      });
+    }
+    router.push('/cart');
+  };
 
   const handleQuickAddOrOpen = (product: Product) => {
     if (!product.is_available || productRequiresCustomization(product)) {
@@ -724,6 +771,42 @@ export default function HomeScreen() {
                     })}
                   </ScrollView>
                 )}
+              </View>
+            ) : null}
+
+            {/* 4b. 1-Tap Order Again Card for Returning Customers */}
+            {lastReorderableOrder && selectedCategoryId === null ? (
+              <View
+                style={[
+                  styles.reorderCard,
+                  AppShadows.xs,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}>
+                <View style={styles.reorderCopy}>
+                  <Text style={[styles.reorderEyebrow, { color: colors.primary }]}>
+                    ORDER AGAIN IN 1 TAP
+                  </Text>
+                  <Text style={[styles.reorderItems, { color: colors.text }]} numberOfLines={1}>
+                    {(lastReorderableOrder.order_items ?? [])
+                      .map((oi) => `${oi.quantity}× ${oi.product_name}`)
+                      .join(', ')}
+                  </Text>
+                  <Text style={[styles.reorderSub, { color: colors.textMuted }]}>
+                    Last order {lastReorderableOrder.order_number} •{' '}
+                    {formatPaise(lastReorderableOrder.total_paise, currency)}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={handleQuickReorder}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reorder previous meal"
+                  style={({ pressed }) => [
+                    styles.reorderBtn,
+                    { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
+                  ]}>
+                  <Ionicons name="repeat" size={14} color="#FFFFFF" />
+                  <Text style={styles.reorderBtnText}>Reorder</Text>
+                </Pressable>
               </View>
             ) : null}
 
@@ -1641,5 +1724,44 @@ const styles = StyleSheet.create({
   vegToggleText: {
     ...AppTypography.caption,
     fontWeight: '700',
+  },
+  reorderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: AppSpacing.md,
+    borderWidth: 1,
+    borderRadius: AppRadius.xl,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: AppSpacing.sm + 2,
+  },
+  reorderCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  reorderEyebrow: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  reorderItems: {
+    ...AppTypography.bodySmall,
+    fontWeight: '700',
+  },
+  reorderSub: {
+    ...AppTypography.caption,
+  },
+  reorderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: 8,
+    borderRadius: AppRadius.pill,
+  },
+  reorderBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 });

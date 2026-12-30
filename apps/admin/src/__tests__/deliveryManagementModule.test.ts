@@ -976,11 +976,33 @@ describe('Phase B1 Delivery Management Backend, Security & Lifecycle', () => {
     expect(regenBody.regenerated).toBe(true);
     expect(regenBody.otp).toMatch(/^\d{6}$/);
 
+    // Driver can trigger resend_otp without seeing the plaintext OTP, and customer receives the refreshed OTP
+    db.delivery_otp_secrets[0]!.expires_at = new Date(Date.now() - 60_000).toISOString();
+    const driverResend = await handleDeliveryStaffActionRequest(
+      makeReq('https://fn.test/action', { action: 'resend_otp', order_id: ORDER_1_ID }),
+      deps,
+    );
+    expect(driverResend.status).toBe(200);
+    const driverResendBody = (await driverResend.json()) as { resent?: boolean; otp?: string };
+    expect(driverResendBody.resent).toBe(true);
+    expect(driverResendBody.otp).toBeUndefined();
+
+    const customerAfterDriverResend = await handleGetDeliveryOtpRequest(
+      makeReq('https://fn.test/otp', { order_id: ORDER_1_ID }),
+      customerOtpDeps,
+    );
+    const refreshedOtpBody = (await customerAfterDriverResend.json()) as {
+      available: boolean;
+      otp: string;
+    };
+    expect(refreshedOtpBody.available).toBe(true);
+    expect(refreshedOtpBody.otp).toMatch(/^\d{6}$/);
+
     const completedAfterRegen = await handleDeliveryStaffActionRequest(
       makeReq('https://fn.test/action', {
         action: 'complete_with_otp',
         order_id: ORDER_1_ID,
-        otp: regenBody.otp,
+        otp: refreshedOtpBody.otp,
       }),
       deps,
     );

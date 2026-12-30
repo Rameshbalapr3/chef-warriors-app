@@ -87,6 +87,8 @@ export async function saveAddress(
     state: values.state.trim(),
     postal_code: values.postalCode.trim(),
     delivery_instructions: values.deliveryInstructions?.trim() || null,
+    latitude: typeof values.latitude === 'number' ? values.latitude : null,
+    longitude: typeof values.longitude === 'number' ? values.longitude : null,
     is_default: values.isDefault,
   };
 

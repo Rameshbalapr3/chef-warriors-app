@@ -111,6 +111,38 @@ export default function DeliveryManagementPage() {
   const [editVehicleNumber, setEditVehicleNumber] = useState('');
   const [savingStaff, setSavingStaff] = useState(false);
 
+  // Night COD Cash Settlement Tally state (stored locally per date)
+  const todayStorageKey = `cw-admin-cod-settled-${new Date().toISOString().slice(0, 10)}`;
+  const [settledDriverIds, setSettledDriverIds] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(todayStorageKey);
+      if (raw) {
+        setSettledDriverIds(JSON.parse(raw) as Record<string, string>);
+      }
+    } catch {
+      // Ignore storage read failure
+    }
+  }, [todayStorageKey]);
+
+  const toggleDriverCodSettled = (driverId: string) => {
+    setSettledDriverIds((prev) => {
+      const next = { ...prev };
+      if (next[driverId]) {
+        delete next[driverId];
+      } else {
+        next[driverId] = new Date().toISOString();
+      }
+      try {
+        window.localStorage.setItem(todayStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage write failure
+      }
+      return next;
+    });
+  };
+
   // History modal state
   const [historyModal, setHistoryModal] = useState<{
     item: AdminDeliveryItemSummary;
@@ -179,18 +211,44 @@ export default function DeliveryManagementPage() {
   }, [overview.staffMembers]);
 
   const driverCodStats = useMemo(() => {
-    const map = new Map<string, { collectedPaise: number; pendingPaise: number; deliveredCount: number }>();
+    const map = new Map<
+      string,
+      {
+        collectedPaise: number;
+        todayCollectedPaise: number;
+        pendingPaise: number;
+        deliveredCount: number;
+        todayDeliveredCount: number;
+      }
+    >();
+    const today = new Date();
     const allAssigned = [...overview.activeDeliveries, ...overview.completedDeliveries];
     for (const item of allAssigned) {
       const driverId = item.assignment?.driver_id;
       if (!driverId) continue;
-      const entry = map.get(driverId) ?? { collectedPaise: 0, pendingPaise: 0, deliveredCount: 0 };
+      const entry = map.get(driverId) ?? {
+        collectedPaise: 0,
+        todayCollectedPaise: 0,
+        pendingPaise: 0,
+        deliveredCount: 0,
+        todayDeliveredCount: 0,
+      };
+      const ts = item.assignment?.delivered_at ?? item.order.delivered_at ?? item.order.placed_at;
+      const d = ts ? new Date(ts) : null;
+      const isToday =
+        d !== null &&
+        d.getFullYear() === today.getFullYear() &&
+        d.getMonth() === today.getMonth() &&
+        d.getDate() === today.getDate();
+
       if (item.order.status === 'delivered' || item.assignment?.status === 'delivered') {
         entry.deliveredCount += 1;
+        if (isToday) entry.todayDeliveredCount += 1;
       }
       if (item.order.payment_method === 'cod' && item.order.status !== 'cancelled') {
         if (item.order.payment_status === 'cod_collected') {
           entry.collectedPaise += item.order.total_paise;
+          if (isToday) entry.todayCollectedPaise += item.order.total_paise;
         } else if (item.order.payment_status === 'cod_pending') {
           entry.pendingPaise += item.order.total_paise;
         }
@@ -199,6 +257,47 @@ export default function DeliveryManagementPage() {
     }
     return map;
   }, [overview.activeDeliveries, overview.completedDeliveries]);
+
+  const fleetTodayCashSummary = useMemo(() => {
+    let totalTodayCodPaise = 0;
+    let settledTodayCodPaise = 0;
+    for (const member of overview.staffMembers) {
+      const stat = driverCodStats.get(member.user_id);
+      if (!stat) continue;
+      totalTodayCodPaise += stat.todayCollectedPaise;
+      if (settledDriverIds[member.user_id]) {
+        settledTodayCodPaise += stat.todayCollectedPaise;
+      }
+    }
+    return {
+      totalTodayCodPaise,
+      settledTodayCodPaise,
+      unsettledTodayCodPaise: Math.max(0, totalTodayCodPaise - settledTodayCodPaise),
+    };
+  }, [driverCodStats, overview.staffMembers, settledDriverIds]);
+
+  const handleQuickAutoAssign = async (item: AdminDeliveryItemSummary) => {
+    const firstFree = availableDrivers[0];
+    if (!firstFree) return;
+    setBusyOrderId(item.order.id);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await assignOrReassignDelivery({
+        orderId: item.order.id,
+        driverId: firstFree.user_id,
+        notes: null,
+      });
+      setActionSuccess(
+        `Quick-assigned ${item.order.order_number} to ${firstFree.full_name}.`,
+      );
+      await loadOverview();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to auto-assign rider.');
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
 
   const filteredStaff = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -540,6 +639,32 @@ export default function DeliveryManagementPage() {
         ) : activeTab === 'staff' ? (
           <div className="orders-grid">
             {overview.staffMembers.length > 0 ? (
+              <div
+                className="card"
+                style={{
+                  background: 'var(--surface-muted)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                }}>
+                <div style={{ fontSize: 13 }}>
+                  <strong>Night COD Cash Tally (Today):</strong> Collected{' '}
+                  <strong style={{ color: 'var(--success)' }}>
+                    {formatPaise(fleetTodayCashSummary.totalTodayCodPaise)}
+                  </strong>{' '}
+                  • Settled:{' '}
+                  <strong>{formatPaise(fleetTodayCashSummary.settledTodayCodPaise)}</strong> •
+                  Remaining:{' '}
+                  <strong style={{ color: 'var(--warning)' }}>
+                    {formatPaise(fleetTodayCashSummary.unsettledTodayCodPaise)}
+                  </strong>
+                </div>
+              </div>
+            ) : null}
+
+            {overview.staffMembers.length > 0 ? (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {(['all', 'available', 'busy', 'offline'] as const).map((status) => (
                   <button
@@ -588,19 +713,28 @@ export default function DeliveryManagementPage() {
                       {(() => {
                         const cod = driverCodStats.get(member.user_id);
                         if (!cod) return null;
+                        const settledAt = settledDriverIds[member.user_id];
                         return (
-                          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                            Delivered: <strong>{cod.deliveredCount}</strong> • COD Collected:{' '}
-                            <strong style={{ color: 'var(--success)' }}>
-                              {formatPaise(cod.collectedPaise)}
-                            </strong>
+                          <div style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                            <span>
+                              Today: <strong>{cod.todayDeliveredCount}</strong> • Today COD:{' '}
+                              <strong style={{ color: 'var(--success)' }}>
+                                {formatPaise(cod.todayCollectedPaise)}
+                              </strong>{' '}
+                              • Total Delivered: <strong>{cod.deliveredCount}</strong>
+                            </span>
                             {cod.pendingPaise > 0 ? (
-                              <>
-                                {' • '}COD Pending:{' '}
+                              <span>
+                                • COD Pending:{' '}
                                 <strong style={{ color: 'var(--warning)' }}>
                                   {formatPaise(cod.pendingPaise)}
                                 </strong>
-                              </>
+                              </span>
+                            ) : null}
+                            {settledAt ? (
+                              <span className="badge badge-success">
+                                Today Settled ✓ ({new Date(settledAt).toLocaleTimeString()})
+                              </span>
                             ) : null}
                           </div>
                         );
@@ -630,6 +764,13 @@ export default function DeliveryManagementPage() {
                           <span>Call</span>
                         </a>
                       ) : null}
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        disabled={isBusy}
+                        onClick={() => toggleDriverCodSettled(member.user_id)}>
+                        {settledDriverIds[member.user_id] ? 'Undo Settled' : 'Mark Cash Settled ✓'}
+                      </button>
                       <button
                         type="button"
                         className="btn btn-outline"
@@ -811,14 +952,25 @@ export default function DeliveryManagementPage() {
 
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       {canAssign ? (
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          disabled={busyOrderId === order.id}
-                          onClick={() => openAssignModal(item)}>
-                          <UserCheck size={14} />
-                          <span>{assignment?.driver_id ? 'Reassign Driver' : 'Assign Driver'}</span>
-                        </button>
+                        <>
+                          {!assignment?.driver_id && availableDrivers.length > 0 ? (
+                            <button
+                              type="button"
+                              className="btn btn-outline"
+                              disabled={busyOrderId === order.id}
+                              onClick={() => void handleQuickAutoAssign(item)}>
+                              Quick Assign ({availableDrivers[0]!.full_name.split(' ')[0]})
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyOrderId === order.id}
+                            onClick={() => openAssignModal(item)}>
+                            <UserCheck size={14} />
+                            <span>{assignment?.driver_id ? 'Reassign Driver' : 'Assign Driver'}</span>
+                          </button>
+                        </>
                       ) : order.status === 'out_for_delivery' && assignment?.status === 'cancelled' ? (
                         <Link href="/orders" className="btn btn-outline">
                           Resolve in Orders →

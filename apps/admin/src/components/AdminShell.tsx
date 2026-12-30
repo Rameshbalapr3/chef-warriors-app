@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  CheckSquare,
   ChefHat,
   ClipboardList,
   LayoutDashboard,
@@ -111,6 +112,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             className={`admin-nav-link ${pathname.startsWith('/orders') ? 'active' : ''}`}>
             <ClipboardList size={17} />
             <span>Orders Management</span>
+          </Link>
+          <Link
+            href="/stock"
+            onClick={() => setDrawerOpen(false)}
+            className={`admin-nav-link ${pathname.startsWith('/stock') ? 'active' : ''}`}>
+            <CheckSquare size={17} />
+            <span>Kitchen Stock</span>
           </Link>
           {staffProfile?.role === 'admin' ? (
             <>

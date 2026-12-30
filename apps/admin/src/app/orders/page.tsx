@@ -118,6 +118,29 @@ function formatElapsedShort(isoTimestamp: string): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
+function getPrepCountdownBadge(
+  order: AdminOrder,
+  prepMinutes: number,
+  nowMs: number,
+): { label: string; tone: 'info' | 'warning' | 'danger' } | null {
+  if (order.status !== 'accepted' && order.status !== 'preparing') return null;
+  const startIso = order.accepted_at ?? order.placed_at;
+  const startMs = new Date(startIso).getTime();
+  if (!Number.isFinite(startMs)) return null;
+  const targetMs = startMs + Math.max(5, prepMinutes) * 60_000;
+  const remainingMins = Math.ceil((targetMs - nowMs) / 60_000);
+  if (remainingMins < 0) {
+    return { label: `Overdue ${Math.abs(remainingMins)}m`, tone: 'danger' };
+  }
+  if (remainingMins <= 5) {
+    return {
+      label: remainingMins === 0 ? 'Due now' : `Ready soon: ${remainingMins}m`,
+      tone: 'warning',
+    };
+  }
+  return { label: `Prep: ${remainingMins}m left`, tone: 'info' };
+}
+
 function playNewOrderChime(): void {
   try {
     const AudioCtx =
@@ -150,7 +173,7 @@ function escapeHtml(raw: string): string {
 }
 
 function printOrderTicket(order: AdminOrder): void {
-  const win = window.open('', '_blank', 'width=380,height=640');
+  const win = window.open('', '_blank', 'width=360,height=680');
   if (!win) return;
 
   const itemsHtml = (order.order_items ?? [])
@@ -161,38 +184,56 @@ function printOrderTicket(order: AdminOrder): void {
           ? `<div class="sub">+ ${escapeHtml(item.addons_snapshot.map((a) => a.name).join(', '))}</div>`
           : '';
       const note = item.special_instructions
-        ? `<div class="sub">Note: ${escapeHtml(item.special_instructions)}</div>`
+        ? `<div class="note-box">COOK NOTE: ${escapeHtml(item.special_instructions)}</div>`
         : '';
       return `<tr>
-        <td>${item.quantity}x ${escapeHtml(item.product_name)}${variant}${addons}${note}</td>
+        <td><strong class="qty">${item.quantity}x</strong> <strong>${escapeHtml(item.product_name)}</strong>${variant}${addons}${note}</td>
         <td class="r">${escapeHtml(formatPaise(item.line_total_paise, order.currency))}</td>
       </tr>`;
     })
     .join('');
 
+  const paymentBanner =
+    order.payment_method === 'cod' && order.payment_status !== 'cod_collected'
+      ? `COLLECT CASH: ${escapeHtml(formatPaise(order.total_paise, order.currency))}`
+      : `${escapeHtml(PAYMENT_METHOD_TEXT[order.payment_method])} - ${escapeHtml(
+          PAYMENT_STATUS_TEXT[order.payment_status] ?? order.payment_status,
+        )}`;
+
   win.document.write(`<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
-<title>${escapeHtml(order.order_number)}</title>
+<title>KOT - ${escapeHtml(order.order_number)}</title>
 <style>
-  body { font-family: monospace; font-size: 12px; width: 300px; margin: 12px auto; color: #111; }
-  h2 { margin: 0 0 4px; font-size: 16px; }
-  .muted { color: #555; font-size: 11px; }
-  .sub { color: #444; font-size: 11px; padding-left: 10px; }
-  hr { border: none; border-top: 1px dashed #888; margin: 8px 0; }
+  @page { size: 80mm auto; margin: 4mm; }
+  body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; margin: 0 auto; padding: 6px; color: #000; }
+  .center { text-align: center; }
+  h2 { margin: 0 0 2px; font-size: 17px; letter-spacing: 0.4px; }
+  .kot-tag { display: inline-block; border: 2px solid #000; padding: 2px 8px; font-weight: 800; font-size: 12px; margin-bottom: 6px; }
+  .muted { color: #333; font-size: 11px; }
+  .sub { color: #222; font-size: 11px; padding-left: 14px; }
+  .note-box { margin: 3px 0 3px 10px; padding: 3px 6px; border: 1px dashed #000; font-weight: 700; font-size: 11px; }
+  .qty { font-size: 14px; }
+  hr { border: none; border-top: 1px dashed #000; margin: 7px 0; }
   table { width: 100%; border-collapse: collapse; }
-  td { padding: 3px 0; vertical-align: top; }
+  td { padding: 4px 0; vertical-align: top; }
   .r { text-align: right; white-space: nowrap; }
-  .tot { font-weight: bold; font-size: 14px; }
+  .tot { font-weight: 800; font-size: 14px; }
+  .pay-banner { margin-top: 8px; padding: 6px; border: 2px solid #000; text-align: center; font-weight: 800; font-size: 13px; }
+  @media print { body { width: 100%; padding: 0; } }
 </style>
 </head>
 <body>
-  <h2>${escapeHtml(order.order_number)}</h2>
-  <div class="muted">${escapeHtml(new Date(order.placed_at).toLocaleString())}</div>
-  <div><strong>${escapeHtml(order.customer_name)}</strong> (${escapeHtml(order.customer_phone)})</div>
-  <div class="muted">${escapeHtml(order.address_snapshot.address_line)}</div>
-  ${order.notes ? `<div>Note: ${escapeHtml(order.notes)}</div>` : ''}
+  <div class="center">
+    <div class="kot-tag">KITCHEN TICKET / BILL</div>
+    <h2>${escapeHtml(order.order_number)}</h2>
+    <div class="muted">${escapeHtml(new Date(order.placed_at).toLocaleString())}</div>
+  </div>
+  <hr />
+  <div><strong>${escapeHtml(order.customer_name)}</strong> • ${escapeHtml(order.customer_phone)}</div>
+  <div class="muted">${escapeHtml(order.address_snapshot.address_line.replace(/\n+/g, ', '))}</div>
+  ${order.notes ? `<div class="note-box">ORDER NOTE: ${escapeHtml(order.notes)}</div>` : ''}
   <hr />
   <table>${itemsHtml}</table>
   <hr />
@@ -202,8 +243,9 @@ function printOrderTicket(order: AdminOrder): void {
     <tr><td>Delivery</td><td class="r">${escapeHtml(formatPaise(order.delivery_fee_paise, order.currency))}</td></tr>
     <tr><td>Packaging</td><td class="r">${escapeHtml(formatPaise(order.packaging_fee_paise, order.currency))}</td></tr>
     <tr><td>Tax</td><td class="r">${escapeHtml(formatPaise(order.tax_paise, order.currency))}</td></tr>
-    <tr class="tot"><td>Total (${escapeHtml(PAYMENT_METHOD_TEXT[order.payment_method])})</td><td class="r">${escapeHtml(formatPaise(order.total_paise, order.currency))}</td></tr>
+    <tr class="tot"><td>TOTAL</td><td class="r">${escapeHtml(formatPaise(order.total_paise, order.currency))}</td></tr>
   </table>
+  <div class="pay-banner">${paymentBanner}</div>
 </body>
 </html>`);
   win.document.close();
@@ -221,6 +263,9 @@ export default function OrdersManagementPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [autoAcceptEnabled, setAutoAcceptEnabled] = useState(false);
+  const [estimatedPrepMinutes, setEstimatedPrepMinutes] = useState(20);
+  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -239,6 +284,7 @@ export default function OrdersManagementPage() {
   const [assigningDriver, setAssigningDriver] = useState(false);
 
   const seenPlacedIdsRef = useRef<Set<string> | null>(null);
+  const autoAcceptedIdsRef = useRef<Set<string>>(new Set());
 
   // Confirmation modal for Reject / Cancel
   const [confirmTarget, setConfirmTarget] = useState<{
@@ -336,6 +382,53 @@ export default function OrdersManagementPage() {
     void loadOrders(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staffProfile, statusFilter, dateFilter, debouncedSearchQuery]);
+
+  useEffect(() => {
+    if (!staffProfile || !isAdminSupabaseConfigured()) return;
+    const supabase = getSupabaseBrowserClient();
+    if (typeof supabase?.from !== 'function') return;
+    let active = true;
+    void supabase
+      .from('restaurant_settings')
+      .select('estimated_prep_minutes')
+      .eq('singleton_key', true)
+      .maybeSingle()
+      .then(({ data }) => {
+        const mins = Number((data as { estimated_prep_minutes?: number } | null)?.estimated_prep_minutes);
+        if (active && Number.isFinite(mins) && mins > 0) {
+          setEstimatedPrepMinutes(mins);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [staffProfile]);
+
+  useEffect(() => {
+    if (typeof jest !== 'undefined') return;
+    const timer = setInterval(() => {
+      setNowTickMs(Date.now());
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!autoAcceptEnabled || !staffProfile || !isStaffRole(staffProfile.role)) return;
+    const pendingToAccept = orders.filter(
+      (o) => o.status === 'placed' && !autoAcceptedIdsRef.current.has(o.id),
+    );
+    if (pendingToAccept.length === 0) return;
+    for (const ord of pendingToAccept) {
+      autoAcceptedIdsRef.current.add(ord.id);
+      void updateOrderStatusServerSide({ orderId: ord.id, newStatus: 'accepted' })
+        .then((res) => {
+          setOrders((prev) => prev.map((item) => (item.id === ord.id ? res.order : item)));
+        })
+        .catch(() => {
+          autoAcceptedIdsRef.current.delete(ord.id);
+        });
+    }
+  }, [autoAcceptEnabled, orders, staffProfile]);
 
   useEffect(() => {
     if (!staffProfile || !isAdminSupabaseConfigured()) return;
@@ -488,6 +581,13 @@ export default function OrdersManagementPage() {
             <p className="page-subtitle">Live kitchen queue and order actions.</p>
           </div>
           <div className="page-header-actions">
+            <button
+              type="button"
+              className={`btn ${autoAcceptEnabled ? 'btn-primary' : 'btn-outline'}`}
+              aria-pressed={autoAcceptEnabled}
+              onClick={() => setAutoAcceptEnabled((prev) => !prev)}>
+              <span>{autoAcceptEnabled ? 'Auto-Accept ON' : 'Auto-Accept OFF'}</span>
+            </button>
             <button
               type="button"
               className="btn btn-outline"
@@ -660,6 +760,7 @@ export default function OrdersManagementPage() {
 
               const hasDriverAssignment = assignedOrderIds.has(order.id);
               const assignedDriverName = assignedDriverNames[order.id];
+              const prepBadge = getPrepCountdownBadge(order, estimatedPrepMinutes, nowTickMs);
 
               return (
                 <article key={order.id} className="card order-card">
@@ -673,6 +774,11 @@ export default function OrdersManagementPage() {
                         {isActiveKitchen ? (
                           <span className="badge badge-warning">
                             {formatElapsedShort(order.placed_at)}
+                          </span>
+                        ) : null}
+                        {prepBadge ? (
+                          <span className={`badge badge-${prepBadge.tone}`}>
+                            {prepBadge.label}
                           </span>
                         ) : null}
                       </div>

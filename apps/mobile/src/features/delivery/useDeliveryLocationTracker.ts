@@ -28,6 +28,7 @@ export interface LocationTrackerState {
   permissionStatus: 'undetermined' | 'granted' | 'denied' | 'unsupported';
   gpsServicesEnabled: boolean;
   isTracking: boolean;
+  lastCoords: { latitude: number; longitude: number } | null;
   lastSyncedAt: string | null;
   queuedCount: number;
   errorMessage: string | null;
@@ -87,6 +88,7 @@ export function useDeliveryLocationTracker(params: {
     permissionStatus: Platform.OS === 'web' ? 'unsupported' : 'undetermined',
     gpsServicesEnabled: true,
     isTracking: false,
+    lastCoords: null,
     lastSyncedAt: null,
     queuedCount: 0,
     errorMessage: null,
@@ -116,6 +118,7 @@ export function useDeliveryLocationTracker(params: {
       lastSentAtMsRef.current = Date.now();
       setState((prev) => ({
         ...prev,
+        lastCoords: { latitude: latest.latitude, longitude: latest.longitude },
         lastSyncedAt: latest.recordedAt,
         queuedCount: remaining.length,
         errorMessage: null,
@@ -159,6 +162,7 @@ export function useDeliveryLocationTracker(params: {
         lastSentAtMsRef.current = nowMs;
         setState((prev) => ({
           ...prev,
+          lastCoords: { latitude: ping.latitude, longitude: ping.longitude },
           lastSyncedAt: ping.recordedAt,
           errorMessage: null,
         }));

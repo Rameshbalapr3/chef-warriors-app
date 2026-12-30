@@ -20,6 +20,7 @@ import {
   fetchMyDeliveryStaffProfile,
   performDeliveryAction,
   publishDeliveryLocationPing,
+  resendDeliveryOtpForOrder,
   setDeliveryAvailability,
 } from '@/services/deliveryService';
 import { parseOrderNotificationTarget } from '@/services/notificationsService';
@@ -76,6 +77,7 @@ jest.mock('@/services/deliveryService', () => ({
   setDeliveryAvailability: jest.fn(),
   performDeliveryAction: jest.fn(),
   publishDeliveryLocationPing: jest.fn(),
+  resendDeliveryOtpForOrder: jest.fn(),
 }));
 
 const mockUseAuth = useAuth as jest.Mock;
@@ -83,6 +85,7 @@ const mockFetchStaff = fetchMyDeliveryStaffProfile as jest.Mock;
 const mockFetchAssignments = fetchMyDeliveryAssignments as jest.Mock;
 const mockSetAvail = setDeliveryAvailability as jest.Mock;
 const mockPerformAction = performDeliveryAction as jest.Mock;
+const mockResendOtp = resendDeliveryOtpForOrder as jest.Mock;
 const mockPublishPing = publishDeliveryLocationPing as jest.Mock;
 
 function renderWithProviders(node: React.ReactElement) {
@@ -319,8 +322,21 @@ describe('Delivery Staff Mobile Mode & GPS Logic', () => {
       />,
     );
 
+    mockResendOtp.mockResolvedValue({
+      resent: true,
+      message: 'New Delivery OTP sent to customer Order Tracking screen.',
+    });
+
     await fireEvent.press(screen.getByText('Verify OTP & Mark Delivered'));
     expect(await screen.findByText('Enter Customer Delivery OTP')).toBeTruthy();
+
+    await fireEvent.press(screen.getByText('Resend New OTP to Customer'));
+    await waitFor(() => {
+      expect(mockResendOtp).toHaveBeenCalledWith('ord-1');
+    });
+    expect(
+      await screen.findByText('New Delivery OTP sent to customer Order Tracking screen.'),
+    ).toBeTruthy();
 
     await fireEvent.changeText(screen.getByPlaceholderText('Enter 6-digit OTP'), '482910');
     await fireEvent.press(screen.getByText('Complete Delivery'));
@@ -333,6 +349,118 @@ describe('Delivery Staff Mobile Mode & GPS Logic', () => {
         note: null,
         otp: '482910',
       });
+    });
+  });
+
+  it('uses SwipeToConfirm slider for pickup handover when kitchen order is ready', async () => {
+    mockPerformAction.mockResolvedValue({
+      assignment: { id: 'assign-1', status: 'out_for_delivery' },
+      order_status: 'out_for_delivery',
+    });
+
+    await renderWithProviders(
+      <DeliveryDetailView
+        assignment={{
+          id: 'assign-1',
+          order_id: 'ord-1',
+          driver_id: 'drv-1',
+          driver_name_snapshot: 'Vikram Rider',
+          assigned_by: 'admin-1',
+          status: 'accepted',
+          assigned_at: null,
+          accepted_at: null,
+          rejected_at: null,
+          rejection_reason: null,
+          reached_restaurant_at: null,
+          picked_up_at: null,
+          out_for_delivery_at: null,
+          reached_customer_at: null,
+          delivered_at: null,
+          failed_at: null,
+          failure_reason: null,
+          cancelled_at: null,
+          cancellation_reason: null,
+          attempt_count: 1,
+          estimated_distance_km: 1.2,
+          estimated_eta_minutes: 6,
+          otp_required: true,
+          otp_expires_at: null,
+          otp_verified_at: null,
+          delivery_proof_note: null,
+          notes: null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }}
+        order={{
+          id: 'ord-1',
+          order_number: 'CW-20261229-SWP1',
+          user_id: 'cust-1',
+          idempotency_key: 'idem-1',
+          status: 'ready_for_pickup',
+          payment_method: 'cod',
+          payment_status: 'cod_pending',
+          customer_name: 'Aarav',
+          customer_phone: '+919900000002',
+          notes: null,
+          coupon_id: null,
+          coupon_code: null,
+          subtotal_paise: 25000,
+          discount_paise: 0,
+          delivery_fee_paise: 3000,
+          packaging_fee_paise: 1000,
+          tax_paise: 1300,
+          total_paise: 30300,
+          currency: 'INR',
+          cancellation_reason: null,
+          rejection_reason: null,
+          placed_at: new Date().toISOString(),
+          accepted_at: null,
+          preparing_at: null,
+          ready_at: null,
+          out_for_delivery_at: null,
+          delivered_at: null,
+          cancelled_at: null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          address_snapshot: {
+            id: 'addr-1',
+            label: 'Home',
+            recipient_name: 'Aarav',
+            phone: '+919900000002',
+            address_line: '42 Marine Drive',
+            landmark: null,
+            locality: 'Fort',
+            city: 'Mumbai',
+            state: 'Maharashtra',
+            postal_code: '400001',
+            delivery_instructions: null,
+            latitude: 19.086,
+            longitude: 72.8877,
+          },
+          order_items: [],
+        }}
+        statusHistory={[]}
+        refreshing={false}
+        onRefresh={jest.fn()}
+      />,
+    );
+
+    const slider = screen.getByLabelText('Slide to Confirm Pickup & Start Delivery →');
+    expect(slider).toBeTruthy();
+    fireEvent(slider, 'accessibilityAction', {
+      nativeEvent: { actionName: 'activate' },
+    });
+
+    await waitFor(() => {
+      expect(mockPerformAction).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'reached_restaurant', orderId: 'ord-1' }),
+      );
+      expect(mockPerformAction).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'picked_up', orderId: 'ord-1' }),
+      );
+      expect(mockPerformAction).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'out_for_delivery', orderId: 'ord-1' }),
+      );
     });
   });
 

@@ -3,7 +3,7 @@ import { router, Stack, usePathname, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AnimatedSplashOverlay } from '@/components/ui/AnimatedSplashOverlay';
@@ -62,7 +62,12 @@ function RootNavigator() {
     if (isTestEnv || isLoading || !hasHydrated || isPasswordRecovery) return;
     checkedOnboardingRef.current = true;
 
-    if (!hasCompletedOnboarding && !user && (pathname === '/' || pathname === '/index')) {
+    if (
+      Platform.OS !== 'web' &&
+      !hasCompletedOnboarding &&
+      !user &&
+      (pathname === '/' || pathname === '/index')
+    ) {
       router.replace('/onboarding');
     }
   }, [hasCompletedOnboarding, hasHydrated, isLoading, isPasswordRecovery, pathname, user]);

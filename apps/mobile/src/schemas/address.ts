@@ -53,6 +53,8 @@ export const addressSchema = z.object({
     .max(240, 'Instructions are too long')
     .optional()
     .or(z.literal('')),
+  latitude: z.number().nullable().optional(),
+  longitude: z.number().nullable().optional(),
   isDefault: z.boolean(),
 });
 

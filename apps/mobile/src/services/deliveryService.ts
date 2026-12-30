@@ -15,6 +15,7 @@ export type DeliveryActionName =
   | 'picked_up'
   | 'out_for_delivery'
   | 'reached_customer'
+  | 'resend_otp'
   | 'complete_with_otp'
   | 'mark_failed';
 
@@ -243,6 +244,33 @@ export async function performDeliveryAction(params: {
     return data;
   } catch (err) {
     throw await extractDeliveryError(err, 'Unable to update delivery status.');
+  }
+}
+
+export async function resendDeliveryOtpForOrder(
+  orderId: string,
+): Promise<{ resent: boolean; expires_at?: string; message?: string }> {
+  if (!isSupabaseConfigured()) {
+    throw new CheckoutFunctionError('CONFIG_MISSING', 'Supabase is not configured.', 503, false);
+  }
+  try {
+    const { data, error } = await supabase.functions.invoke<{
+      resent?: boolean;
+      expires_at?: string;
+      message?: string;
+    }>('delivery-staff-action', {
+      body: { action: 'resend_otp', order_id: orderId },
+    });
+    if (error) {
+      throw await extractDeliveryError(error, 'Unable to resend delivery OTP.');
+    }
+    return {
+      resent: Boolean(data?.resent),
+      expires_at: data?.expires_at,
+      message: data?.message,
+    };
+  } catch (err) {
+    throw await extractDeliveryError(err, 'Unable to resend delivery OTP.');
   }
 }
 

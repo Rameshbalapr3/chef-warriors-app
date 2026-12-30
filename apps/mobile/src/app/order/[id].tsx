@@ -1,8 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect } from 'react';
-import { RefreshControl, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { DietaryBadge } from '@/components/ui/DietaryBadge';
@@ -20,6 +22,7 @@ import {
 } from '@/features/orders/orderStatus';
 import { useOrderDetailRealtime } from '@/features/orders/useOrderRealtime';
 import { formatPaise } from '@/lib/money';
+import { fetchRestaurantSettings } from '@/services/menuService';
 import { registerExpoPushToken } from '@/services/notificationsService';
 import { fetchOrderDetail } from '@/services/orderService';
 import { useUiStore } from '@/store/uiStore';
@@ -34,6 +37,40 @@ export default function OrderDetailScreen() {
 
   const userId = user?.id;
   const orderNotificationsEnabled = useUiStore((s) => s.orderNotificationsEnabled);
+  const [selectedStars, setSelectedStars] = useState<number>(0);
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [ratingSaved, setRatingSaved] = useState(false);
+
+  const settingsQuery = useQuery({
+    queryKey: ['restaurant-settings'],
+    queryFn: fetchRestaurantSettings,
+  });
+
+  useEffect(() => {
+    if (!id) return;
+    void AsyncStorage.getItem(`cw-order-rating-${id}`).then((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as { stars?: number; tag?: string | null };
+        if (parsed.stars && parsed.stars >= 1) {
+          setSelectedStars(parsed.stars);
+          setSelectedTag(parsed.tag ?? null);
+          setRatingSaved(true);
+        }
+      } catch {
+        // Ignore malformed local rating
+      }
+    });
+  }, [id]);
+
+  const handleSaveRating = (stars: number, tag: string | null) => {
+    setSelectedStars(stars);
+    setSelectedTag(tag);
+    setRatingSaved(true);
+    if (id) {
+      void AsyncStorage.setItem(`cw-order-rating-${id}`, JSON.stringify({ stars, tag }));
+    }
+  };
 
   useEffect(() => {
     if (confirmed !== '1' || !userId || !orderNotificationsEnabled) return;
@@ -203,7 +240,78 @@ export default function OrderDetailScreen() {
           variant="outline"
           onPress={() => router.replace('/(tabs)/orders')}
         />
+        {settingsQuery.data?.support_phone ? (
+          <AppButton
+            title="Need Help? Call Kitchen"
+            variant="ghost"
+            size="sm"
+            leftIcon="call-outline"
+            onPress={() => void Linking.openURL(`tel:${settingsQuery.data!.support_phone}`)}
+          />
+        ) : null}
       </View>
+
+      {order.status === 'delivered' ? (
+        <View
+          style={[
+            styles.card,
+            AppShadows.xs,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <View style={styles.titleWithIcon}>
+            <View style={[styles.sectionIcon, { backgroundColor: colors.primarySoft }]}>
+              <Ionicons name="star" size={16} color={colors.primary} />
+            </View>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>Rate Your Meal</Text>
+          </View>
+          <View style={styles.starsRow}>
+            {[1, 2, 3, 4, 5].map((star) => (
+              <Pressable
+                key={star}
+                onPress={() => handleSaveRating(star, selectedTag)}
+                accessibilityRole="button"
+                accessibilityLabel={`Rate ${star} stars`}
+                hitSlop={6}>
+                <Ionicons
+                  name={star <= selectedStars ? 'star' : 'star-outline'}
+                  size={28}
+                  color={star <= selectedStars ? '#F59E0B' : colors.textMuted}
+                />
+              </Pressable>
+            ))}
+          </View>
+          <View style={styles.tagRow}>
+            {['Fresh Food', 'Fast Delivery', 'Great Taste'].map((tag) => {
+              const activeTag = selectedTag === tag;
+              return (
+                <Pressable
+                  key={tag}
+                  onPress={() => handleSaveRating(selectedStars || 5, tag)}
+                  style={[
+                    styles.feedbackTag,
+                    {
+                      backgroundColor: activeTag ? colors.primarySoft : colors.surfaceTint,
+                      borderColor: activeTag ? colors.primary : colors.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.itemMeta,
+                      { color: activeTag ? colors.primary : colors.textSecondary, fontWeight: '700' },
+                    ]}>
+                    {tag}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {ratingSaved ? (
+            <Text style={[styles.itemMeta, { color: colors.success, fontWeight: '700' }]}>
+              Thanks for rating {selectedStars}/5{selectedTag ? ` • ${selectedTag}` : ''}!
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
 
       {/* Items Snapshot */}
       <View
@@ -547,4 +655,20 @@ const styles = StyleSheet.create({
   historyStatus: { ...AppTypography.bodySmall, fontWeight: '700' },
   historyTime: { ...AppTypography.caption, fontWeight: '500' },
   historyNote: { ...AppTypography.caption },
+  starsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.md,
+  },
+  tagRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: AppSpacing.xs,
+  },
+  feedbackTag: {
+    paddingHorizontal: AppSpacing.sm + 2,
+    paddingVertical: 5,
+    borderRadius: AppRadius.pill,
+    borderWidth: 1,
+  },
 });

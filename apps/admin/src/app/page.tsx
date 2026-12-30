@@ -119,6 +119,55 @@ export default function AdminDashboardPage() {
     [allOrders, revenueRange],
   );
 
+  const salesInsights = useMemo(() => {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const yesterdayStart = todayStart - 24 * 60 * 60 * 1000;
+    let todaySalesPaise = 0;
+    let yesterdaySalesPaise = 0;
+    const hourBuckets = new Array<number>(24).fill(0);
+
+    for (const order of allOrders) {
+      if (order.status === 'cancelled' || order.status === 'rejected' || order.status === 'payment_failed') {
+        continue;
+      }
+      const d = new Date(order.placed_at || order.created_at);
+      const t = d.getTime();
+      if (!Number.isFinite(t)) continue;
+      hourBuckets[d.getHours()] += 1;
+      if (t >= todayStart) {
+        todaySalesPaise += order.total_paise;
+      } else if (t >= yesterdayStart && t < todayStart) {
+        yesterdaySalesPaise += order.total_paise;
+      }
+    }
+
+    let peakHour = -1;
+    let peakCount = 0;
+    for (let h = 0; h < 24; h++) {
+      if (hourBuckets[h]! > peakCount) {
+        peakCount = hourBuckets[h]!;
+        peakHour = h;
+      }
+    }
+
+    const formatHour = (h: number) => {
+      const period = h >= 12 ? 'PM' : 'AM';
+      const h12 = h % 12 === 0 ? 12 : h % 12;
+      return `${h12}:00 ${period}`;
+    };
+
+    return {
+      todaySalesPaise,
+      yesterdaySalesPaise,
+      deltaPaise: todaySalesPaise - yesterdaySalesPaise,
+      peakWindowLabel:
+        peakHour >= 0 && peakCount > 0
+          ? `${formatHour(peakHour)} – ${formatHour((peakHour + 1) % 24)} (${peakCount} orders)`
+          : 'No orders yet',
+    };
+  }, [allOrders]);
+
   const kpis: Array<{
     label: string;
     value: number;
@@ -315,6 +364,37 @@ export default function AdminDashboardPage() {
                   <span className="kpi-label">Online Paid</span>
                   <span className="kpi-value">{formatPaise(financials.onlinePaidPaise)}</span>
                 </div>
+              </div>
+
+              <div
+                style={{
+                  marginTop: 10,
+                  paddingTop: 10,
+                  borderTop: '1px solid var(--border)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  fontSize: 12,
+                  color: 'var(--text-secondary)',
+                }}>
+                <span>
+                  <strong>Yesterday Sales:</strong> {formatPaise(salesInsights.yesterdaySalesPaise)}{' '}
+                  {salesInsights.deltaPaise !== 0 ? (
+                    <span
+                      style={{
+                        color: salesInsights.deltaPaise > 0 ? 'var(--success)' : 'var(--warning)',
+                        fontWeight: 700,
+                      }}>
+                      ({salesInsights.deltaPaise > 0 ? '+' : '-'}
+                      {formatPaise(Math.abs(salesInsights.deltaPaise))} vs today)
+                    </span>
+                  ) : null}
+                </span>
+                <span>
+                  <strong>Peak Hour:</strong> {salesInsights.peakWindowLabel}
+                </span>
               </div>
             </section>
 

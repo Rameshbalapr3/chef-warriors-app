@@ -26,6 +26,19 @@ export interface AdminServerDeps {
   >;
 }
 
+export interface StaffServerDeps {
+  requireStaff: (req: Request) => Promise<
+    | {
+        ok: true;
+        userId: string;
+        role: 'admin' | 'kitchen_staff';
+        serviceClient: AdminDbClient | null;
+        userClient: AdminDbClient;
+      }
+    | { ok: false; status: number; code: string; message: string }
+  >;
+}
+
 export interface HandlerResult {
   status: number;
   body: Record<string, unknown>;
@@ -960,4 +973,77 @@ export async function handleCouponsMutation(
   }
 
   return errRes('METHOD_NOT_ALLOWED', 'Unsupported HTTP method.', 405);
+}
+
+// ============================================================================
+// Scoped Kitchen Stock Availability (Admin + Kitchen Staff)
+// ============================================================================
+
+export async function handleListKitchenStock(
+  req: Request,
+  deps: StaffServerDeps,
+): Promise<HandlerResult> {
+  const auth = await deps.requireStaff(req);
+  if (!auth.ok) return errRes(auth.code, auth.message, auth.status);
+
+  const db = auth.serviceClient ?? auth.userClient;
+  const [catRes, prodRes] = await Promise.all([
+    db.from('categories').select('id, name, sort_order').order('sort_order', { ascending: true }),
+    db
+      .from('products')
+      .select('id, name, category_id, dietary_label, is_available, price_paise, sort_order')
+      .order('sort_order', { ascending: true }),
+  ]);
+
+  if (catRes.error || prodRes.error) {
+    return errRes('STOCK_LOAD_FAILED', 'Unable to load kitchen dish availability.', 500);
+  }
+
+  return {
+    status: 200,
+    body: {
+      categories: catRes.data ?? [],
+      products: prodRes.data ?? [],
+    },
+  };
+}
+
+export async function handleToggleKitchenStock(
+  req: Request,
+  deps: StaffServerDeps,
+): Promise<HandlerResult> {
+  const auth = await deps.requireStaff(req);
+  if (!auth.ok) return errRes(auth.code, auth.message, auth.status);
+
+  const dbOrErr = ensureServiceDb(auth);
+  if ('status' in dbOrErr) return dbOrErr;
+  const db = dbOrErr;
+
+  const parsedJson = await parseJsonObject(req);
+  if (!parsedJson.ok) return parsedJson.res;
+  const body = parsedJson.data;
+
+  const id = typeof body.id === 'string' ? body.id : '';
+  if (!UUID_REGEX.test(id)) {
+    return errRes('INVALID_ID', 'Valid product UUID is required.');
+  }
+  if (typeof body.is_available !== 'boolean') {
+    return errRes('VALIDATION_ERROR', 'is_available must be a boolean.');
+  }
+
+  const { data: updated, error } = await db
+    .from('products')
+    .update({ is_available: body.is_available })
+    .eq('id', id)
+    .select('id, name, category_id, dietary_label, is_available, price_paise, sort_order')
+    .maybeSingle();
+
+  if (error) {
+    return errRes('STOCK_UPDATE_FAILED', 'Unable to update dish availability.', 500);
+  }
+  if (!updated) {
+    return errRes('PRODUCT_NOT_FOUND', 'Dish was not found.', 404);
+  }
+
+  return { status: 200, body: { product: updated } };
 }

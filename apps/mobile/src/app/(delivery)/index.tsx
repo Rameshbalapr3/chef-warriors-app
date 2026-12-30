@@ -73,6 +73,7 @@ export default function DeliveryDashboardScreen() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [rejectOrderId, setRejectOrderId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [alertMuted, setAlertMuted] = useState(false);
   const prevPendingCountRef = useRef<number | null>(null);
 
   const staffQuery = useQuery({
@@ -107,13 +108,27 @@ export default function DeliveryDashboardScreen() {
   useEffect(() => {
     if (
       prevPendingCountRef.current !== null &&
-      pendingAssignments.length > prevPendingCountRef.current
+      pendingAssignments.length > prevPendingCountRef.current &&
+      !alertMuted
     ) {
       triggerTapHaptic('medium');
       playNewDeliveryAlertTone();
     }
     prevPendingCountRef.current = pendingAssignments.length;
-  }, [pendingAssignments.length]);
+  }, [alertMuted, pendingAssignments.length]);
+
+  useEffect(() => {
+    if (pendingAssignments.length === 0 || alertMuted || typeof jest !== 'undefined') {
+      return;
+    }
+    const interval = setInterval(() => {
+      triggerTapHaptic('medium');
+      playNewDeliveryAlertTone();
+    }, 5000);
+    return () => {
+      clearInterval(interval);
+    };
+  }, [alertMuted, pendingAssignments.length]);
   const acceptedActive = useMemo(
     () =>
       items.filter(
@@ -310,7 +325,7 @@ export default function DeliveryDashboardScreen() {
           <Text style={[styles.statNum, { color: colors.text }]}>
             {formatPaise(todayCodCollectedPaise)}
           </Text>
-          <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Today COD Cash</Text>
+          <Text style={[styles.statLabel, { color: colors.textSecondary }]}>COD Cash to Submit</Text>
         </View>
       </View>
 
@@ -338,6 +353,18 @@ export default function DeliveryDashboardScreen() {
             <Text style={[styles.metaBold, { color: colors.primary, flex: 1 }]}>
               New Delivery Assigned — Tap Accept to start!
             </Text>
+            <Pressable
+              onPress={() => setAlertMuted((m) => !m)}
+              accessibilityRole="button"
+              accessibilityLabel={alertMuted ? 'Unmute alert' : 'Mute alert'}
+              style={[
+                styles.reasonChip,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.chipText, { color: colors.textSecondary }]}>
+                {alertMuted ? 'Muted' : 'Mute'}
+              </Text>
+            </Pressable>
           </View>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>
             New Delivery Assignment ({pendingAssignments.length})

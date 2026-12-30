@@ -14,10 +14,13 @@ import {
   handleCouponsMutation,
   handleCreateProduct,
   handleDeleteProduct,
+  handleListKitchenStock,
+  handleToggleKitchenStock,
   handleUpdateProduct,
   handleVariantsMutation,
   type AdminDbClient,
   type AdminServerDeps,
+  type StaffServerDeps,
 } from '@/server/catalogHandlers';
 import { handleListCustomers } from '@/server/customerHandlers';
 import { handleMenuImageUpload } from '@/server/storageHandlers';
@@ -494,5 +497,81 @@ describe('Admin Menu, Variants, Add-ons, Storage & Coupon Server Handlers', () =
     expect(list).toHaveLength(1);
     expect(list[0].order_count).toBe(2);
     expect(list[0].total_spent_paise).toBe(30000);
+  });
+
+  it('allows kitchen_staff to list and toggle dish stock availability while rejecting non-staff', async () => {
+    const db: MockCatalogDb = {
+      categories: [{ id: CAT_ID, name: 'Bowls', sort_order: 1 }],
+      products: [
+        {
+          id: PROD_ID,
+          name: 'Paneer Bowl',
+          category_id: CAT_ID,
+          dietary_label: 'veg',
+          is_available: true,
+          price_paise: 24900,
+          sort_order: 1,
+        },
+      ],
+      product_variants: [],
+      product_addon_groups: [],
+      addons: [],
+      coupons: [],
+    };
+    const { client } = createCatalogMock(db);
+
+    const deniedDeps: StaffServerDeps = {
+      requireStaff: async () => ({
+        ok: false,
+        status: 403,
+        code: 'FORBIDDEN',
+        message: 'Only authorized restaurant or kitchen staff can update stock availability.',
+      }),
+    };
+    const deniedRes = await handleToggleKitchenStock(
+      jsonReq('https://admin.local/api/menu/stock', 'PATCH', {
+        id: PROD_ID,
+        is_available: false,
+      }),
+      deniedDeps,
+    );
+    expect(deniedRes.status).toBe(403);
+
+    const kitchenStaffDeps: StaffServerDeps = {
+      requireStaff: async () => ({
+        ok: true,
+        userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        role: 'kitchen_staff',
+        serviceClient: client,
+        userClient: client,
+      }),
+    };
+
+    const listRes = await handleListKitchenStock(
+      new Request('https://admin.local/api/menu/stock', { method: 'GET' }),
+      kitchenStaffDeps,
+    );
+    expect(listRes.status).toBe(200);
+    expect((listRes.body.products as unknown[])).toHaveLength(1);
+
+    const invalidPayload = await handleToggleKitchenStock(
+      jsonReq('https://admin.local/api/menu/stock', 'PATCH', {
+        id: PROD_ID,
+        is_available: 'sold_out',
+      }),
+      kitchenStaffDeps,
+    );
+    expect(invalidPayload.status).toBe(400);
+
+    const toggleRes = await handleToggleKitchenStock(
+      jsonReq('https://admin.local/api/menu/stock', 'PATCH', {
+        id: PROD_ID,
+        is_available: false,
+      }),
+      kitchenStaffDeps,
+    );
+    expect(toggleRes.status).toBe(200);
+    expect((toggleRes.body.product as { is_available: boolean }).is_available).toBe(false);
+    expect(db.products[0].is_available).toBe(false);
   });
 });
