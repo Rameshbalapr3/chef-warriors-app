@@ -9,6 +9,7 @@ import {
   Settings,
   Tag,
   Truck,
+  Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
@@ -133,6 +134,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 className={`admin-nav-link ${pathname.startsWith('/coupons') ? 'active' : ''}`}>
                 <Tag size={17} />
                 <span>Coupons &amp; Offers</span>
+              </Link>
+              <Link
+                href="/customers"
+                onClick={() => setDrawerOpen(false)}
+                className={`admin-nav-link ${pathname.startsWith('/customers') ? 'active' : ''}`}>
+                <Users size={17} />
+                <span>Customers</span>
               </Link>
               <Link
                 href="/settings"

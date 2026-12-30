@@ -948,6 +948,43 @@ describe('Phase B1 Delivery Management Backend, Security & Lifecycle', () => {
       deps,
     );
     expect(expiredRes.status).toBe(410);
+
+    // Customer can regenerate an expired OTP via get-delivery-otp { regenerate: true } and driver completes delivery
+    const customerOtpDeps = {
+      requireAuthenticatedUser: async () => ({ user: { id: CUSTOMER_ID } }),
+      createServiceClient: () => client,
+      isAuthError: () => false,
+      getOtpEncryptionSecret: () => OTP_SECRET,
+    };
+    const staleOtpRead = await handleGetDeliveryOtpRequest(
+      makeReq('https://fn.test/otp', { order_id: ORDER_1_ID }),
+      customerOtpDeps,
+    );
+    expect(((await staleOtpRead.json()) as { reason?: string }).reason).toBe('otp_unavailable');
+
+    const regenOtpRes = await handleGetDeliveryOtpRequest(
+      makeReq('https://fn.test/otp', { order_id: ORDER_1_ID, regenerate: true }),
+      customerOtpDeps,
+    );
+    expect(regenOtpRes.status).toBe(200);
+    const regenBody = (await regenOtpRes.json()) as {
+      available: boolean;
+      otp: string;
+      regenerated?: boolean;
+    };
+    expect(regenBody.available).toBe(true);
+    expect(regenBody.regenerated).toBe(true);
+    expect(regenBody.otp).toMatch(/^\d{6}$/);
+
+    const completedAfterRegen = await handleDeliveryStaffActionRequest(
+      makeReq('https://fn.test/action', {
+        action: 'complete_with_otp',
+        order_id: ORDER_1_ID,
+        otp: regenBody.otp,
+      }),
+      deps,
+    );
+    expect(completedAfterRegen.status).toBe(200);
   });
 
   it('supports admin overview, staff promotion guard, and audit history APIs cleanly', async () => {

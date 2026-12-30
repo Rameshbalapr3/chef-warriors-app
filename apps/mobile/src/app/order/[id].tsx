@@ -153,7 +153,6 @@ export default function OrderDetailScreen() {
           <Text style={[styles.orderNumber, { color: colors.text }]}>{order.order_number}</Text>
           <StatusPill label={statusMeta.label} tone={statusMeta.tone} showDot={active} />
         </View>
-        <Text style={[styles.orderIdText, { color: colors.textMuted }]}>Order ID: {order.id}</Text>
         <View style={[styles.divider, { backgroundColor: colors.border }]} />
         <View style={styles.metaRow}>
           <Ionicons name="calendar-outline" size={15} color={colors.textMuted} />
@@ -164,8 +163,11 @@ export default function OrderDetailScreen() {
         <View style={styles.metaRow}>
           <Ionicons name="wallet-outline" size={15} color={colors.textMuted} />
           <Text style={[styles.meta, { color: colors.textSecondary }]}>
-            Payment: {PAYMENT_METHOD_LABELS[order.payment_method]} •{' '}
-            {PAYMENT_STATUS_LABELS[order.payment_status]}
+            Payment:{' '}
+            {PAYMENT_METHOD_LABELS[order.payment_method] ===
+            PAYMENT_STATUS_LABELS[order.payment_status]
+              ? PAYMENT_METHOD_LABELS[order.payment_method]
+              : `${PAYMENT_METHOD_LABELS[order.payment_method]} • ${PAYMENT_STATUS_LABELS[order.payment_status]}`}
           </Text>
         </View>
         {order.notes ? (

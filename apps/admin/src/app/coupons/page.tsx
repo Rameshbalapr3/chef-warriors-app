@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Copy, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Check, Copy, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AdminGuard } from '@/components/AdminGuard';
@@ -15,6 +15,7 @@ import { formatPaiseForInput, parseRupeesToPaise, type DiscountType } from '@/li
 import { formatPaise } from '@/lib/money';
 import {
   createAdminCoupon,
+  deleteAdminCoupon,
   fetchAdminCoupons,
   updateAdminCoupon,
 } from '@/services/catalogService';
@@ -31,34 +32,42 @@ const COUPON_PRESETS: Array<{
   minOrderInr: string;
   maxDiscountInr: string;
 }> = [
-  {
-    label: '10% Off (Min ₹199)',
-    code: 'SAVE10',
-    title: '10% Off on ₹199+',
-    discountType: 'percentage',
-    discountInput: '10',
-    minOrderInr: '199',
-    maxDiscountInr: '50',
-  },
-  {
-    label: 'Flat ₹50 Off',
-    code: 'FLAT50',
-    title: 'Flat ₹50 Off on ₹299+',
-    discountType: 'flat_paise',
-    discountInput: '50',
-    minOrderInr: '299',
-    maxDiscountInr: '',
-  },
-  {
-    label: '20% Welcome',
-    code: 'WELCOME20',
-    title: '20% Off Welcome Offer',
-    discountType: 'percentage',
-    discountInput: '20',
-    minOrderInr: '149',
-    maxDiscountInr: '100',
-  },
-];
+    {
+      label: '10% Off (Min ₹199)',
+      code: 'SAVE10',
+      title: '10% Off on ₹199+',
+      discountType: 'percentage',
+      discountInput: '10',
+      minOrderInr: '199',
+      maxDiscountInr: '50',
+    },
+    {
+      label: 'Flat ₹50 Off',
+      code: 'FLAT50',
+      title: 'Flat ₹50 Off on ₹299+',
+      discountType: 'flat_paise',
+      discountInput: '50',
+      minOrderInr: '299',
+      maxDiscountInr: '',
+    },
+    {
+      label: '20% Welcome',
+      code: 'WELCOME20',
+      title: '20% Off Welcome Offer',
+      discountType: 'percentage',
+      discountInput: '20',
+      minOrderInr: '149',
+      maxDiscountInr: '100',
+    },
+  ];
+
+function addDaysIsoDate(baseDateStr: string, days: number): string {
+  const base = baseDateStr ? new Date(`${baseDateStr}T00:00:00.000Z`) : new Date();
+  if (Number.isNaN(base.getTime())) {
+    return new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+  }
+  return new Date(base.getTime() + days * 86400000).toISOString().slice(0, 10);
+}
 
 function CouponOfferPreview({
   discountType,
@@ -111,6 +120,19 @@ function CouponOfferPreview({
   );
 }
 
+function getTitlePercentMismatch(
+  titleText: string,
+  discountType: DiscountType,
+  discountValue: number | null,
+): string | null {
+  if (discountType !== 'percentage' || !discountValue || discountValue <= 0) return null;
+  const match = titleText.match(/(\d+)\s*%/);
+  if (!match) return null;
+  const mentioned = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(mentioned) || mentioned === discountValue) return null;
+  return `Title mentions ${mentioned}%, while actual discount is ${discountValue}%.`;
+}
+
 export default function CouponsManagementPage() {
   const { staffProfile } = useAdminAuth();
   const [coupons, setCoupons] = useState<AdminCoupon[]>([]);
@@ -118,7 +140,8 @@ export default function CouponsManagementPage() {
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [editingCoupon, setEditingCoupon] = useState<AdminCoupon | null>(null);
@@ -133,6 +156,8 @@ export default function CouponsManagementPage() {
   const [minOrderInr, setMinOrderInr] = useState('0');
   const [validFrom, setValidFrom] = useState('');
   const [validUntil, setValidUntil] = useState('');
+  const [maxTotalUses, setMaxTotalUses] = useState('');
+  const [maxUsesPerUser, setMaxUsesPerUser] = useState('1');
   const [isPublic, setIsPublic] = useState(true);
   const [isActive, setIsActive] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -142,6 +167,7 @@ export default function CouponsManagementPage() {
     setError(null);
     try {
       setCoupons(await fetchAdminCoupons());
+      setConfirmDeleteId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load coupons.');
     } finally {
@@ -181,13 +207,16 @@ export default function CouponsManagementPage() {
       coupon?.max_discount_paise ? formatPaiseForInput(coupon.max_discount_paise) : '',
     );
     setMinOrderInr(coupon ? formatPaiseForInput(coupon.min_order_paise) : '0');
-    setValidFrom((coupon?.valid_from ?? new Date().toISOString()).slice(0, 10));
+    const fromDate = (coupon?.valid_from ?? new Date().toISOString()).slice(0, 10);
+    setValidFrom(fromDate);
     setValidUntil(
       (
         coupon?.valid_until ??
         new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
       ).slice(0, 10),
     );
+    setMaxTotalUses(coupon?.max_total_uses != null ? String(coupon.max_total_uses) : '');
+    setMaxUsesPerUser(String(coupon?.max_uses_per_user ?? 1));
     setIsPublic(coupon?.is_public ?? true);
     setIsActive(coupon?.is_active ?? true);
     setModalOpen(true);
@@ -217,7 +246,7 @@ export default function CouponsManagementPage() {
 
   const handleToggleActive = async (coupon: AdminCoupon) => {
     setError(null);
-    setTogglingId(coupon.id);
+    setBusyId(coupon.id);
     try {
       const updated = await updateAdminCoupon({
         id: coupon.id,
@@ -227,7 +256,21 @@ export default function CouponsManagementPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update coupon status.');
     } finally {
-      setTogglingId(null);
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteCoupon = async (coupon: AdminCoupon) => {
+    setError(null);
+    setBusyId(coupon.id);
+    try {
+      await deleteAdminCoupon(coupon.id);
+      setCoupons((prev) => prev.filter((c) => c.id !== coupon.id));
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete coupon.');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -260,6 +303,21 @@ export default function CouponsManagementPage() {
       }
     }
 
+    let parsedMaxTotal: number | null = null;
+    if (maxTotalUses.trim().length > 0) {
+      parsedMaxTotal = Number.parseInt(maxTotalUses.trim(), 10);
+      if (!Number.isInteger(parsedMaxTotal) || parsedMaxTotal <= 0) {
+        setFormError('Max total uses must be a positive whole number.');
+        return;
+      }
+    }
+
+    const parsedPerUser = Number.parseInt(maxUsesPerUser.trim() || '1', 10);
+    if (!Number.isInteger(parsedPerUser) || parsedPerUser <= 0) {
+      setFormError('Max uses per user must be at least 1.');
+      return;
+    }
+
     const payload = {
       code: code.trim().toUpperCase(),
       title: title.trim(),
@@ -269,6 +327,8 @@ export default function CouponsManagementPage() {
       min_order_paise: minOrderPaise,
       valid_from: new Date(`${validFrom}T00:00:00.000Z`).toISOString(),
       valid_until: new Date(`${validUntil}T23:59:59.000Z`).toISOString(),
+      max_total_uses: parsedMaxTotal,
+      max_uses_per_user: parsedPerUser,
       is_public: isPublic,
       is_active: isActive,
     };
@@ -383,6 +443,8 @@ export default function CouponsManagementPage() {
           <div className="orders-grid">
             {filteredCoupons.map((coupon) => {
               const isExpired = new Date(coupon.valid_until).getTime() < Date.now();
+              const isBusy = busyId === coupon.id;
+              const isConfirmingDelete = confirmDeleteId === coupon.id;
               const discountMain =
                 coupon.discount_type === 'percentage'
                   ? `${coupon.discount_value}%`
@@ -428,30 +490,73 @@ export default function CouponsManagementPage() {
                           : ''}
                       </div>
 
+                      {(() => {
+                        const mismatch = getTitlePercentMismatch(
+                          coupon.title,
+                          coupon.discount_type,
+                          coupon.discount_value,
+                        );
+                        return mismatch ? (
+                          <div style={{ fontSize: 12, color: 'var(--warning)', fontWeight: 600, marginTop: 2 }}>
+                            Warning: {mismatch}
+                          </div>
+                        ) : null;
+                      })()}
+
                       <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                         {new Date(coupon.valid_from).toLocaleDateString()} –{' '}
                         {new Date(coupon.valid_until).toLocaleDateString()} • Used{' '}
                         {coupon.current_uses}
-                        {coupon.max_total_uses ? ` / ${coupon.max_total_uses}` : ''}
+                        {coupon.max_total_uses ? ` / ${coupon.max_total_uses}` : ''} •{' '}
+                        {coupon.max_uses_per_user}/user
                       </div>
                     </div>
                   </div>
 
                   <div className="catalog-card-actions">
-                    <button type="button" className="btn btn-outline" onClick={() => openModal(coupon)}>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={isBusy}
+                      onClick={() => openModal(coupon)}>
                       Edit
                     </button>
                     <button
                       type="button"
                       className="btn btn-outline"
-                      disabled={togglingId === coupon.id}
+                      disabled={isBusy}
                       onClick={() => void handleToggleActive(coupon)}>
-                      {togglingId === coupon.id
-                        ? 'Updating...'
-                        : coupon.is_active
-                          ? 'Disable'
-                          : 'Enable'}
+                      {isBusy ? 'Updating...' : coupon.is_active ? 'Disable' : 'Enable'}
                     </button>
+                    {coupon.current_uses === 0 ? (
+                      isConfirmingDelete ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            disabled={isBusy}
+                            onClick={() => void handleDeleteCoupon(coupon)}>
+                            Confirm Delete
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteId(null)}>
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          aria-label={`Delete coupon ${coupon.code}`}
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeleteId(coupon.id)}>
+                          <Trash2 size={14} />
+                        </button>
+                      )
+                    ) : null}
                   </div>
                 </article>
               );
@@ -579,6 +684,29 @@ export default function CouponsManagementPage() {
                 maxDiscountInr={maxDiscountInr}
               />
 
+              {(() => {
+                const parsedPct = Number.parseInt(discountInput.trim(), 10);
+                const mismatch = getTitlePercentMismatch(
+                  title,
+                  discountType,
+                  Number.isInteger(parsedPct) ? parsedPct : null,
+                );
+                return mismatch ? (
+                  <div
+                    role="alert"
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 10,
+                      background: 'var(--warning-soft, #FFF7ED)',
+                      color: 'var(--warning)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}>
+                    {mismatch} Update the title so customers see the exact offer.
+                  </div>
+                ) : null;
+              })()}
+
               <div className="order-meta-grid">
                 <SettingsField label="Valid From">
                   <input
@@ -594,6 +722,44 @@ export default function CouponsManagementPage() {
                     className="input"
                     value={validUntil}
                     onChange={(e) => setValidUntil(e.target.value)}
+                  />
+                </SettingsField>
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 700 }}>
+                  Duration:
+                </span>
+                {[7, 30, 90].map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    className="btn btn-outline"
+                    style={{ minHeight: 26, padding: '2px 8px', fontSize: 11 }}
+                    onClick={() => setValidUntil(addDaysIsoDate(validFrom, days))}>
+                    {days} Days
+                  </button>
+                ))}
+              </div>
+
+              <div className="order-meta-grid">
+                <SettingsField label="Max Total Uses (Optional)">
+                  <input
+                    type="number"
+                    min={1}
+                    className="input"
+                    placeholder="Unlimited"
+                    value={maxTotalUses}
+                    onChange={(e) => setMaxTotalUses(e.target.value)}
+                  />
+                </SettingsField>
+                <SettingsField label="Max Uses Per User">
+                  <input
+                    type="number"
+                    min={1}
+                    className="input"
+                    value={maxUsesPerUser}
+                    onChange={(e) => setMaxUsesPerUser(e.target.value)}
                   />
                 </SettingsField>
               </div>

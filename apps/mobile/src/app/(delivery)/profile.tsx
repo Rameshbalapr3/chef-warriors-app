@@ -79,12 +79,7 @@ export default function DeliveryProfileScreen() {
           <Text style={[styles.meta, { color: colors.textSecondary }]}>{profile.phone}</Text>
         ) : null}
         <View style={styles.badgeRow}>
-          <StatusPill
-            label={
-              profile?.role === 'driver' ? 'Delivery Staff (driver)' : `Role: ${profile?.role ?? 'unknown'}`
-            }
-            tone="info"
-          />
+          <StatusPill label="Chef Warriors Partner" tone="info" />
           <StatusPill
             label={staff?.is_active !== false ? 'Account Active' : 'Deactivated'}
             tone={staff?.is_active !== false ? 'success' : 'danger'}
@@ -141,16 +136,20 @@ export default function DeliveryProfileScreen() {
           AppShadows.xs,
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>GPS Permission</Text>
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Location Sharing</Text>
         <Text style={[styles.meta, { color: colors.textSecondary }]}>
-          Current status: {gpsDiag.permissionStatus}
+          {gpsDiag.permissionStatus === 'granted'
+            ? 'Live GPS is turned on so customers can track deliveries.'
+            : 'Turn on location sharing so customers can track active deliveries.'}
         </Text>
-        <AppButton
-          title="Check / Request GPS Permission"
-          variant="outline"
-          size="sm"
-          onPress={() => void gpsDiag.requestPermission()}
-        />
+        {gpsDiag.permissionStatus !== 'granted' ? (
+          <AppButton
+            title="Enable Location Sharing"
+            variant="outline"
+            size="sm"
+            onPress={() => void gpsDiag.requestPermission()}
+          />
+        ) : null}
       </View>
 
       <View

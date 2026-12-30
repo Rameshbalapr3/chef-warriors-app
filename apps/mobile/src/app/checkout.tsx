@@ -19,6 +19,7 @@ import {
   formatAddressSummary,
   resolveActiveAddress,
 } from '@/services/addressService';
+import { fetchPublicOffers } from '@/services/menuService';
 import {
   CheckoutFunctionError,
   createOrder,
@@ -56,13 +57,16 @@ export default function CheckoutScreen() {
   const [couponInputError, setCouponInputError] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [orderNotes, setOrderNotes] = useState('');
-  const [confirmedReview, setConfirmedReview] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => makeIdempotencyKey());
   const submitLockRef = useRef(false);
 
   const settingsQuery = useRestaurantSettingsQuery();
+  const publicOffersQuery = useQuery({
+    queryKey: ['public-offers'],
+    queryFn: fetchPublicOffers,
+  });
   const addressesQuery = useQuery({
     queryKey: ['addresses', user?.id],
     queryFn: () => fetchAddresses(user!.id),
@@ -208,7 +212,6 @@ export default function CheckoutScreen() {
     Boolean(reviewQuery.data?.valid) &&
     !reviewErrorMessage &&
     !reviewQuery.isFetching &&
-    confirmedReview &&
     paymentMethod === 'cod' &&
     paymentOptions?.cod_enabled !== false &&
     !isPlacingOrder;
@@ -219,10 +222,6 @@ export default function CheckoutScreen() {
     }
     if (!activeAddress) {
       setSubmitError('Please select or add a delivery address.');
-      return;
-    }
-    if (!confirmedReview) {
-      setSubmitError('Please confirm your order review checkbox before placing the order.');
       return;
     }
     if (paymentMethod !== 'cod') {
@@ -296,11 +295,8 @@ export default function CheckoutScreen() {
     </View>
   );
 
-  const readinessPercent = !activeAddress
-    ? 33
-    : !confirmedReview
-      ? 68
-      : 100;
+  const readyToPlace = Boolean(activeAddress) && Boolean(totals) && Boolean(reviewQuery.data?.valid);
+  const readinessPercent = !activeAddress ? 50 : readyToPlace ? 100 : 80;
 
   return (
     <ScreenContainer
@@ -327,7 +323,7 @@ export default function CheckoutScreen() {
             <Text
               style={[
                 styles.progressStepLabel,
-                { color: confirmedReview ? colors.success : colors.textMuted },
+                { color: readyToPlace ? colors.success : colors.textMuted },
               ]}>
               3. Place Order
             </Text>
@@ -335,7 +331,7 @@ export default function CheckoutScreen() {
           <AnimatedProgressBar
             progressPercent={readinessPercent}
             trackColor={colors.surfaceMuted}
-            fillColor={confirmedReview ? colors.success : colors.primary}
+            fillColor={readyToPlace ? colors.success : colors.primary}
             height={5}
           />
         </View>
@@ -585,6 +581,38 @@ export default function CheckoutScreen() {
             style={styles.applyBtn}
           />
         </View>
+        {(publicOffersQuery.data ?? []).length > 0 ? (
+          <View style={styles.offerChipsRow}>
+            {(publicOffersQuery.data ?? []).slice(0, 4).map((offer) => {
+              const selected = appliedCouponCode === offer.code;
+              return (
+                <Pressable
+                  key={offer.id}
+                  onPress={() => {
+                    setCouponInput(offer.code);
+                    setCouponInputError(null);
+                    setSubmitError(null);
+                    setAppliedCouponCode(offer.code);
+                  }}
+                  style={[
+                    styles.offerChip,
+                    {
+                      backgroundColor: selected ? colors.primarySoft : colors.surfaceTint,
+                      borderColor: selected ? colors.primary : colors.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.offerChipText,
+                      { color: selected ? colors.primary : colors.textSecondary },
+                    ]}>
+                    {offer.code} • {offer.title}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
         {couponInputError ? (
           <Text style={[styles.errorText, { color: colors.danger }]}>{couponInputError}</Text>
         ) : null}
@@ -804,34 +832,6 @@ export default function CheckoutScreen() {
           </Text>
         )}
       </View>
-
-      {/* 8. Final Review Confirmation */}
-      <Pressable
-        onPress={() => {
-          setConfirmedReview((prev) => !prev);
-          setSubmitError(null);
-        }}
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: confirmedReview }}
-        accessibilityLabel="Confirm order review"
-        style={[
-          styles.confirmRow,
-          AppShadows.xs,
-          {
-            backgroundColor: confirmedReview ? colors.primarySoft : colors.surface,
-            borderColor: confirmedReview ? colors.primary : colors.borderStrong,
-          },
-        ]}>
-        <Ionicons
-          name={confirmedReview ? 'checkbox' : 'square-outline'}
-          size={22}
-          color={confirmedReview ? colors.primary : colors.textMuted}
-        />
-        <Text style={[styles.confirmText, { color: colors.text }]}>
-          I have reviewed my {itemCount} item(s), delivery address (
-          {activeAddress?.label ?? 'none'}), and price breakdown.
-        </Text>
-      </Pressable>
 
       {submitError ? (
         <View
@@ -1115,6 +1115,21 @@ const styles = StyleSheet.create({
     ...AppTypography.bodySmall,
     fontWeight: '500',
     flex: 1,
+  },
+  offerChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: AppSpacing.xs,
+  },
+  offerChip: {
+    paddingHorizontal: AppSpacing.sm,
+    paddingVertical: AppSpacing.xs,
+    borderRadius: AppRadius.pill,
+    borderWidth: 1,
+  },
+  offerChipText: {
+    ...AppTypography.caption,
+    fontWeight: '700',
   },
   errorBox: {
     flexDirection: 'row',

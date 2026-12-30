@@ -12,6 +12,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import Link from 'next/link';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AdminGuard } from '@/components/AdminGuard';
@@ -103,8 +104,9 @@ export default function DeliveryManagementPage() {
   const [cancelTarget, setCancelTarget] = useState<AdminDeliveryItemSummary | null>(null);
   const [cancelReason, setCancelReason] = useState('');
 
-  // Edit Delivery Staff Vehicle modal state
+  // Edit Delivery Staff Vehicle & Phone modal state
   const [editingStaff, setEditingStaff] = useState<DeliveryStaffMember | null>(null);
+  const [editPhone, setEditPhone] = useState('');
   const [editVehicleType, setEditVehicleType] = useState('Scooter');
   const [editVehicleNumber, setEditVehicleNumber] = useState('');
   const [savingStaff, setSavingStaff] = useState(false);
@@ -175,6 +177,28 @@ export default function DeliveryManagementPage() {
     }
     return map;
   }, [overview.staffMembers]);
+
+  const driverCodStats = useMemo(() => {
+    const map = new Map<string, { collectedPaise: number; pendingPaise: number; deliveredCount: number }>();
+    const allAssigned = [...overview.activeDeliveries, ...overview.completedDeliveries];
+    for (const item of allAssigned) {
+      const driverId = item.assignment?.driver_id;
+      if (!driverId) continue;
+      const entry = map.get(driverId) ?? { collectedPaise: 0, pendingPaise: 0, deliveredCount: 0 };
+      if (item.order.status === 'delivered' || item.assignment?.status === 'delivered') {
+        entry.deliveredCount += 1;
+      }
+      if (item.order.payment_method === 'cod' && item.order.status !== 'cancelled') {
+        if (item.order.payment_status === 'cod_collected') {
+          entry.collectedPaise += item.order.total_paise;
+        } else if (item.order.payment_status === 'cod_pending') {
+          entry.pendingPaise += item.order.total_paise;
+        }
+      }
+      map.set(driverId, entry);
+    }
+    return map;
+  }, [overview.activeDeliveries, overview.completedDeliveries]);
 
   const filteredStaff = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -294,10 +318,11 @@ export default function DeliveryManagementPage() {
     try {
       await updateDeliveryStaffStatus({
         userId: editingStaff.user_id,
+        phone: editPhone,
         vehicleType: editVehicleType,
         vehicleNumber: editVehicleNumber,
       });
-      setActionSuccess(`Updated vehicle details for ${editingStaff.full_name}.`);
+      setActionSuccess(`Updated staff details for ${editingStaff.full_name}.`);
       setEditingStaff(null);
       await loadOverview();
     } catch (err) {
@@ -335,6 +360,16 @@ export default function DeliveryManagementPage() {
     return [];
   }, [activeTab, filterOrderItems, overview]);
 
+  const readyAwaitingCount = overview.awaitingOrders.filter(
+    (entry) => entry.order.status === 'ready_for_pickup',
+  ).length;
+  const awaitingSubLabel =
+    overview.stats.awaitingAssignment === 0
+      ? 'Queue clear'
+      : readyAwaitingCount === overview.stats.awaitingAssignment
+        ? 'Ready for pickup'
+        : `${readyAwaitingCount} ready • ${overview.stats.awaitingAssignment - readyAwaitingCount} in kitchen`;
+
   const kpis: Array<{
     label: string;
     value: number;
@@ -350,7 +385,7 @@ export default function DeliveryManagementPage() {
     {
       label: 'Awaiting Assignment',
       value: overview.stats.awaitingAssignment,
-      sub: overview.stats.awaitingAssignment > 0 ? 'Ready for pickup' : 'Queue clear',
+      sub: awaitingSubLabel,
       tab: 'awaiting',
     },
     {
@@ -550,6 +585,26 @@ export default function DeliveryManagementPage() {
                         {member.phone ?? 'No phone'} • {member.vehicle_type || 'No vehicle'}
                         {member.vehicle_number ? ` (${member.vehicle_number})` : ''}
                       </div>
+                      {(() => {
+                        const cod = driverCodStats.get(member.user_id);
+                        if (!cod) return null;
+                        return (
+                          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                            Delivered: <strong>{cod.deliveredCount}</strong> • COD Collected:{' '}
+                            <strong style={{ color: 'var(--success)' }}>
+                              {formatPaise(cod.collectedPaise)}
+                            </strong>
+                            {cod.pendingPaise > 0 ? (
+                              <>
+                                {' • '}COD Pending:{' '}
+                                <strong style={{ color: 'var(--warning)' }}>
+                                  {formatPaise(cod.pendingPaise)}
+                                </strong>
+                              </>
+                            ) : null}
+                          </div>
+                        );
+                      })()}
                       <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                         <span>
                           {member.location_updated_at
@@ -581,11 +636,12 @@ export default function DeliveryManagementPage() {
                         disabled={isBusy}
                         onClick={() => {
                           setActionError(null);
+                          setEditPhone(member.phone || '');
                           setEditVehicleType(member.vehicle_type || 'Scooter');
                           setEditVehicleNumber(member.vehicle_number || '');
                           setEditingStaff(member);
                         }}>
-                        Edit Vehicle
+                        Edit Staff
                       </button>
                       <button
                         type="button"
@@ -763,6 +819,10 @@ export default function DeliveryManagementPage() {
                           <UserCheck size={14} />
                           <span>{assignment?.driver_id ? 'Reassign Driver' : 'Assign Driver'}</span>
                         </button>
+                      ) : order.status === 'out_for_delivery' && assignment?.status === 'cancelled' ? (
+                        <Link href="/orders" className="btn btn-outline">
+                          Resolve in Orders →
+                        </Link>
                       ) : null}
                       {canCancel ? (
                         <button
@@ -911,12 +971,12 @@ export default function DeliveryManagementPage() {
           </div>
         ) : null}
 
-        {/* Edit Delivery Staff Vehicle Modal */}
+        {/* Edit Delivery Staff Modal */}
         {editingStaff ? (
-          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Edit Delivery Vehicle">
+          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Edit Delivery Staff">
             <form className="modal-panel" onSubmit={(e) => void handleSaveStaffVehicle(e)}>
               <div className="modal-head">
-                <h2 style={{ margin: 0, fontSize: 18 }}>Edit Vehicle — {editingStaff.full_name}</h2>
+                <h2 style={{ margin: 0, fontSize: 18 }}>Edit Staff — {editingStaff.full_name}</h2>
                 <button
                   type="button"
                   className="btn btn-outline"
@@ -924,6 +984,19 @@ export default function DeliveryManagementPage() {
                   style={{ padding: '6px 8px' }}>
                   <X size={16} />
                 </button>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>
+                  Phone Number
+                </label>
+                <input
+                  type="tel"
+                  className="input"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  placeholder="+91 9876543210"
+                />
               </div>
 
               <div className="order-meta-grid">
@@ -963,7 +1036,7 @@ export default function DeliveryManagementPage() {
                   Cancel
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={savingStaff}>
-                  {savingStaff ? 'Saving...' : 'Save Vehicle Details'}
+                  {savingStaff ? 'Saving...' : 'Save Staff Details'}
                 </button>
               </div>
             </form>

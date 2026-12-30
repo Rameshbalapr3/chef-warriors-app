@@ -1260,6 +1260,18 @@ textarea {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+@media (max-width: 767px) {
+  .kpi-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 359px) {
+  .kpi-grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
 .kpi-card-link {
   transition: border-color 0.15s ease, transform 0.12s ease;
 }

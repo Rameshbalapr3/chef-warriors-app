@@ -279,6 +279,7 @@ export async function handleAdminDeliveryStaffRoute(
   let body: {
     action?: 'update_staff' | string;
     user_id?: string;
+    phone?: string | null;
     vehicle_type?: string | null;
     vehicle_number?: string | null;
     is_active?: boolean;
@@ -342,6 +343,20 @@ export async function handleAdminDeliveryStaffRoute(
           },
         },
       };
+    }
+
+    if (body.phone !== undefined) {
+      const normalizedPhone = body.phone?.trim().slice(0, 20) || null;
+      const { error: phoneErr } = await serviceClient
+        .from('profiles')
+        .update({ phone: normalizedPhone })
+        .eq('id', body.user_id);
+      if (phoneErr) {
+        return {
+          status: 400,
+          body: { error: { code: 'STAFF_PHONE_UPDATE_FAILED', message: 'Unable to update driver phone number.' } },
+        };
+      }
     }
 
     const patch: Record<string, unknown> = {};

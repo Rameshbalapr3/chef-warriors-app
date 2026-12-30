@@ -104,20 +104,23 @@ export function DeliveryDetailView({
     addressText: customerAddressText,
   });
 
-  const runAction = async (
-    actionName: Parameters<typeof performDeliveryAction>[0]['action'],
+  const runActionSequence = async (
+    actions: Array<Parameters<typeof performDeliveryAction>[0]['action']>,
     extra?: { reason?: string; otp?: string; note?: string },
   ) => {
     setSubmitting(true);
     setErrorMessage(null);
     try {
-      await performDeliveryAction({
-        action: actionName,
-        orderId: order.id,
-        reason: extra?.reason ?? null,
-        note: extra?.note ?? null,
-        otp: extra?.otp ?? null,
-      });
+      for (const actionName of actions) {
+        const isFinal = actionName === actions[actions.length - 1];
+        await performDeliveryAction({
+          action: actionName,
+          orderId: order.id,
+          reason: isFinal ? extra?.reason ?? null : null,
+          note: isFinal ? extra?.note ?? null : null,
+          otp: actionName === 'complete_with_otp' ? extra?.otp ?? null : null,
+        });
+      }
       setOtpModalOpen(false);
       setOtpInput('');
       setProofNote('');
@@ -131,11 +134,187 @@ export function DeliveryDetailView({
     }
   };
 
+  const runAction = (
+    actionName: Parameters<typeof performDeliveryAction>[0]['action'],
+    extra?: { reason?: string; otp?: string; note?: string },
+  ) => runActionSequence([actionName], extra);
+
+  // Streamline multi-step taps while preserving backend sequential state order
+  const quickPrimaryStep: {
+    label: string;
+    actions: Array<Parameters<typeof performDeliveryAction>[0]['action']>;
+    requiresOtp?: boolean;
+    blockedReason?: string;
+  } | null = (() => {
+    if (!nextAction) return null;
+    if (assignment.status === 'accepted' && order.status === 'ready_for_pickup') {
+      return {
+        label: 'Confirm Pickup & Start Delivery',
+        actions: ['reached_restaurant', 'picked_up', 'out_for_delivery'],
+      };
+    }
+    if (assignment.status === 'reached_restaurant') {
+      return {
+        label: 'Confirm Pickup & Start Delivery',
+        actions: ['picked_up', 'out_for_delivery'],
+        blockedReason: nextAction.blockedReason,
+      };
+    }
+    if (assignment.status === 'out_for_delivery') {
+      return {
+        label: 'Verify OTP & Mark Delivered',
+        actions: ['reached_customer', 'complete_with_otp'],
+        requiresOtp: true,
+      };
+    }
+    return {
+      label: nextAction.label,
+      actions: [nextAction.action],
+      requiresOtp: nextAction.requiresOtp,
+      blockedReason: nextAction.blockedReason,
+    };
+  })();
+
+  const isPickedUpOrLater =
+    assignment.status === 'picked_up' ||
+    assignment.status === 'out_for_delivery' ||
+    assignment.status === 'reached_customer' ||
+    assignment.status === 'delivered';
+
+  const ISSUE_REASON_CHIPS = [
+    'Customer not reachable',
+    'Wrong or incomplete address',
+    'Customer refused order',
+    'Bike / vehicle issue',
+  ];
+
+  const pickupCard = (
+    <View
+      style={[
+        styles.card,
+        AppShadows.xs,
+        { backgroundColor: colors.surface, borderColor: colors.border },
+      ]}>
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Pickup — Restaurant</Text>
+      <Text style={[styles.metaBold, { color: colors.text }]}>
+        {settings?.name ?? 'Chef Warriors Kitchen'}
+      </Text>
+      <Text style={[styles.meta, { color: colors.textSecondary }]}>{restaurantAddressText}</Text>
+      <View style={styles.quickBtnRow}>
+        {restaurantMapsUrl ? (
+          <AppButton
+            title="Kitchen Map"
+            size="sm"
+            variant="outline"
+            leftIcon="map-outline"
+            style={{ flex: 1 }}
+            onPress={() => void Linking.openURL(restaurantMapsUrl)}
+          />
+        ) : null}
+        {settings?.support_phone ? (
+          <AppButton
+            title="Call Kitchen"
+            size="sm"
+            variant="outline"
+            leftIcon="call-outline"
+            style={{ flex: 1 }}
+            onPress={() => void Linking.openURL(`tel:${settings.support_phone}`)}
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+
+  const customerCard = (
+    <View
+      style={[
+        styles.card,
+        AppShadows.xs,
+        { backgroundColor: colors.surface, borderColor: colors.border },
+      ]}>
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Drop-off — Customer</Text>
+      <Text style={[styles.metaBold, { color: colors.text }]}>
+        {order.address_snapshot.recipient_name || order.customer_name}
+      </Text>
+      <Text style={[styles.meta, { color: colors.textSecondary }]}>{customerAddressText}</Text>
+      {order.address_snapshot.delivery_instructions ? (
+        <Text style={[styles.meta, { color: colors.primary }]}>
+          Instructions: {order.address_snapshot.delivery_instructions}
+        </Text>
+      ) : null}
+      {assignment.notes ? (
+        <Text style={[styles.meta, { color: colors.textSecondary }]}>
+          Dispatch Note: {assignment.notes}
+        </Text>
+      ) : null}
+      <View style={styles.quickBtnRow}>
+        <AppButton
+          title="Call Customer"
+          size="sm"
+          variant="outline"
+          leftIcon="call-outline"
+          style={{ flex: 1 }}
+          onPress={() =>
+            void Linking.openURL(
+              `tel:${order.address_snapshot.phone || order.customer_phone}`,
+            )
+          }
+        />
+        {customerMapsUrl ? (
+          <AppButton
+            title="Directions"
+            size="sm"
+            variant="outline"
+            leftIcon="navigate-outline"
+            style={{ flex: 1 }}
+            onPress={() => void Linking.openURL(customerMapsUrl)}
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+
+  const stickyFooter = quickPrimaryStep ? (
+    <View
+      style={[
+        styles.stickyFooter,
+        AppShadows.floating,
+        { backgroundColor: colors.surface, borderTopColor: colors.border },
+      ]}>
+      {quickPrimaryStep.blockedReason ? (
+        <View
+          style={[
+            styles.codBanner,
+            { backgroundColor: colors.surfaceTint, borderColor: colors.border },
+          ]}>
+          <Ionicons name="time-outline" size={18} color={colors.warning} />
+          <Text style={[styles.meta, { color: colors.textSecondary, flex: 1 }]}>
+            {quickPrimaryStep.blockedReason}
+          </Text>
+        </View>
+      ) : null}
+      <AppButton
+        title={quickPrimaryStep.label}
+        disabled={submitting || Boolean(quickPrimaryStep.blockedReason)}
+        loading={submitting}
+        onPress={() => {
+          if (quickPrimaryStep.requiresOtp) {
+            setErrorMessage(null);
+            setOtpModalOpen(true);
+          } else {
+            void runActionSequence(quickPrimaryStep.actions);
+          }
+        }}
+      />
+    </View>
+  ) : undefined;
+
   return (
     <ScreenContainer
       scrollable
       edges={['left', 'right', 'bottom']}
       contentStyle={styles.scrollContent}
+      stickyFooter={stickyFooter}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
       }>
@@ -288,151 +467,17 @@ export function DeliveryDetailView({
         </View>
       ) : null}
 
-      {/* Step-by-Step Primary Action CTA */}
-      {nextAction ? (
-        <View style={styles.actionsCard}>
-          {nextAction.blockedReason ? (
-            <View
-              style={[
-                styles.codBanner,
-                { backgroundColor: colors.surfaceTint, borderColor: colors.border },
-              ]}>
-              <Ionicons name="time-outline" size={18} color={colors.warning} />
-              <Text style={[styles.meta, { color: colors.textSecondary, flex: 1 }]}>
-                {nextAction.blockedReason}
-              </Text>
-            </View>
-          ) : null}
-
-          <AppButton
-            title={nextAction.label}
-            disabled={submitting || Boolean(nextAction.blockedReason)}
-            loading={submitting}
-            onPress={() => {
-              if (nextAction.requiresOtp) {
-                setErrorMessage(null);
-                setOtpModalOpen(true);
-              } else {
-                void runAction(nextAction.action);
-              }
-            }}
-          />
-
-          <View style={styles.secondaryRow}>
-            {assignment.status === 'assigned' ? (
-              <AppButton
-                title="Reject Assignment"
-                variant="danger"
-                size="sm"
-                style={{ flex: 1 }}
-                disabled={submitting}
-                onPress={() => {
-                  setErrorMessage(null);
-                  setReasonText('');
-                  setReasonModalMode('reject');
-                }}
-              />
-            ) : isActive ? (
-              <AppButton
-                title="Report Delivery Issue"
-                variant="danger"
-                size="sm"
-                style={{ flex: 1 }}
-                disabled={submitting}
-                onPress={() => {
-                  setErrorMessage(null);
-                  setReasonText('');
-                  setReasonModalMode('failed');
-                }}
-              />
-            ) : null}
-          </View>
-        </View>
-      ) : null}
-
-      {/* Restaurant Pickup Card */}
-      <View
-        style={[
-          styles.card,
-          AppShadows.xs,
-          { backgroundColor: colors.surface, borderColor: colors.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Pickup — Restaurant</Text>
-        <Text style={[styles.metaBold, { color: colors.text }]}>
-          {settings?.name ?? 'Chef Warriors Kitchen'}
-        </Text>
-        <Text style={[styles.meta, { color: colors.textSecondary }]}>{restaurantAddressText}</Text>
-        <View style={styles.quickBtnRow}>
-          {restaurantMapsUrl ? (
-            <AppButton
-              title="Navigate to Kitchen"
-              size="sm"
-              variant="outline"
-              leftIcon="map-outline"
-              style={{ flex: 1 }}
-              onPress={() => void Linking.openURL(restaurantMapsUrl)}
-            />
-          ) : null}
-          {settings?.support_phone ? (
-            <AppButton
-              title="Call Kitchen"
-              size="sm"
-              variant="outline"
-              leftIcon="call-outline"
-              style={{ flex: 1 }}
-              onPress={() => void Linking.openURL(`tel:${settings.support_phone}`)}
-            />
-          ) : null}
-        </View>
-      </View>
-
-      {/* Customer Delivery Card */}
-      <View
-        style={[
-          styles.card,
-          AppShadows.xs,
-          { backgroundColor: colors.surface, borderColor: colors.border },
-        ]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Drop-off — Customer</Text>
-        <Text style={[styles.metaBold, { color: colors.text }]}>
-          {order.address_snapshot.recipient_name || order.customer_name}
-        </Text>
-        <Text style={[styles.meta, { color: colors.textSecondary }]}>{customerAddressText}</Text>
-        {order.address_snapshot.delivery_instructions ? (
-          <Text style={[styles.meta, { color: colors.primary }]}>
-            Instructions: {order.address_snapshot.delivery_instructions}
-          </Text>
-        ) : null}
-        {assignment.notes ? (
-          <Text style={[styles.meta, { color: colors.textSecondary }]}>
-            Dispatch Note: {assignment.notes}
-          </Text>
-        ) : null}
-        <View style={styles.quickBtnRow}>
-          <AppButton
-            title="Call Customer"
-            size="sm"
-            variant="outline"
-            leftIcon="call-outline"
-            style={{ flex: 1 }}
-            onPress={() =>
-              void Linking.openURL(
-                `tel:${order.address_snapshot.phone || order.customer_phone}`,
-              )
-            }
-          />
-          {customerMapsUrl ? (
-            <AppButton
-              title="Navigate to Customer"
-              size="sm"
-              variant="outline"
-              leftIcon="navigate-outline"
-              style={{ flex: 1 }}
-              onPress={() => void Linking.openURL(customerMapsUrl)}
-            />
-          ) : null}
-        </View>
-      </View>
+      {isPickedUpOrLater ? (
+        <>
+          {customerCard}
+          {pickupCard}
+        </>
+      ) : (
+        <>
+          {pickupCard}
+          {customerCard}
+        </>
+      )}
 
       {/* Ordered Items */}
       <View
@@ -480,6 +525,39 @@ export function DeliveryDetailView({
         </View>
       ) : null}
 
+      {/* Subtle Secondary Issue Action safely away from primary CTA */}
+      {isActive ? (
+        <View style={styles.secondaryRow}>
+          {assignment.status === 'assigned' ? (
+            <AppButton
+              title="Reject Assignment"
+              variant="outline"
+              size="sm"
+              style={{ flex: 1 }}
+              disabled={submitting}
+              onPress={() => {
+                setErrorMessage(null);
+                setReasonText('');
+                setReasonModalMode('reject');
+              }}
+            />
+          ) : (
+            <AppButton
+              title="Report Delivery Issue"
+              variant="outline"
+              size="sm"
+              style={{ flex: 1 }}
+              disabled={submitting}
+              onPress={() => {
+                setErrorMessage(null);
+                setReasonText('');
+                setReasonModalMode('failed');
+              }}
+            />
+          )}
+        </View>
+      ) : null}
+
       {/* Verify OTP Modal */}
       <Modal
         visible={otpModalOpen}
@@ -518,9 +596,16 @@ export function DeliveryDetailView({
               placeholder="e.g., Handed directly to customer"
             />
             {errorMessage ? (
-              <Text style={[styles.meta, { color: colors.danger, fontWeight: '700' }]}>
-                {errorMessage}
-              </Text>
+              <View style={{ gap: 4 }}>
+                <Text style={[styles.meta, { color: colors.danger, fontWeight: '700' }]}>
+                  {errorMessage}
+                </Text>
+                {/expired|locked|unavailable|attempt/i.test(errorMessage) ? (
+                  <Text style={[styles.meta, { color: colors.textSecondary }]}>
+                    Ask the customer to tap &ldquo;Generate New OTP&rdquo; on their Order Tracking screen.
+                  </Text>
+                ) : null}
+              </View>
             ) : null}
             <View style={styles.quickBtnRow}>
               <AppButton
@@ -535,10 +620,15 @@ export function DeliveryDetailView({
                 loading={submitting}
                 disabled={otpInput.trim().length < 4 || submitting}
                 onPress={() =>
-                  void runAction('complete_with_otp', {
-                    otp: otpInput.trim(),
-                    note: proofNote.trim() || undefined,
-                  })
+                  void runActionSequence(
+                    assignment.status === 'out_for_delivery'
+                      ? ['reached_customer', 'complete_with_otp']
+                      : ['complete_with_otp'],
+                    {
+                      otp: otpInput.trim(),
+                      note: proofNote.trim() || undefined,
+                    },
+                  )
                 }
               />
             </View>
@@ -566,6 +656,29 @@ export function DeliveryDetailView({
                 ? 'Please explain why you cannot accept this delivery so admin can reassign.'
                 : 'Explain why this delivery could not be completed (e.g., customer unreachable).'}
             </Text>
+            <View style={styles.chipWrap}>
+              {ISSUE_REASON_CHIPS.map((chip) => (
+                <Pressable
+                  key={chip}
+                  onPress={() => setReasonText(chip)}
+                  style={[
+                    styles.reasonChip,
+                    {
+                      backgroundColor:
+                        reasonText === chip ? colors.primarySoft : colors.surfaceTint,
+                      borderColor: reasonText === chip ? colors.primary : colors.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: reasonText === chip ? colors.primary : colors.textSecondary },
+                    ]}>
+                    {chip}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
             <AppInput
               label="Reason (Required)"
               value={reasonText}
@@ -695,5 +808,28 @@ const styles = StyleSheet.create({
     ...AppTypography.h3,
     fontWeight: '800',
     flex: 1,
+  },
+  stickyFooter: {
+    paddingHorizontal: AppSpacing.lg,
+    paddingTop: AppSpacing.md,
+    paddingBottom: AppSpacing.sm,
+    borderTopWidth: 1,
+    gap: AppSpacing.xs,
+    width: '100%',
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: AppSpacing.xs,
+  },
+  reasonChip: {
+    borderWidth: 1,
+    borderRadius: AppRadius.pill,
+    paddingHorizontal: AppSpacing.sm,
+    paddingVertical: 6,
+  },
+  chipText: {
+    ...AppTypography.caption,
+    fontWeight: '700',
   },
 });

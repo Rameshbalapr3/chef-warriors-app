@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import CheckoutScreen from '@/app/checkout';
 import * as addressService from '@/services/addressService';
+import * as menuService from '@/services/menuService';
 import * as orderService from '@/services/orderService';
 import { useCartStore } from '@/store/cartStore';
 import { useUiStore } from '@/store/uiStore';
@@ -141,6 +142,7 @@ describe('CheckoutScreen', () => {
       specialInstructions: 'Less spicy',
     });
 
+    jest.spyOn(menuService, 'fetchPublicOffers').mockResolvedValue([]);
     jest.spyOn(addressService, 'fetchAddresses').mockResolvedValue(mockAddresses);
     jest.spyOn(orderService, 'validateCheckout').mockResolvedValue({
       valid: true,
@@ -170,7 +172,7 @@ describe('CheckoutScreen', () => {
     });
   });
 
-  it('displays items, address, price breakdown, navigation links, and requires review confirmation before placing COD order', async () => {
+  it('displays items, address, price breakdown, navigation links, and enables placing COD order without extra review checkbox', async () => {
     const view = await renderCheckout();
 
     await waitFor(() => expect(view.getByText('Final Payable Amount')).toBeTruthy(), {
@@ -184,9 +186,9 @@ describe('CheckoutScreen', () => {
     expect(view.getByText('FREE')).toBeTruthy();
     expect(view.getByText('₹585.90')).toBeTruthy();
 
-    // Place Order button stays disabled until review checkbox is ticked
+    // Place Order button is directly enabled once address and server validation succeed
     const placeOrderBtn = view.getByLabelText('Place COD Order • ₹585.90');
-    expect(placeOrderBtn.props.accessibilityState.disabled).toBe(true);
+    expect(placeOrderBtn.props.accessibilityState.disabled).toBe(false);
 
     // Edit Cart navigation
     await fireEvent.press(view.getByLabelText('Edit Cart'));
@@ -291,7 +293,6 @@ describe('CheckoutScreen', () => {
     await fireEvent.press(view.getByLabelText('Update'));
 
     await waitFor(() => expect(view.getByText('Invalid promo code.')).toBeTruthy());
-    await fireEvent.press(view.getByLabelText('Confirm order review'));
     expect(view.getByLabelText('Place COD Order').props.accessibilityState.disabled).toBe(true);
 
     // Removing invalid coupon restores valid breakdown
@@ -354,7 +355,6 @@ describe('CheckoutScreen', () => {
     const view = await renderCheckout();
     await waitFor(() => expect(view.getByText('Final Payable Amount')).toBeTruthy());
 
-    await fireEvent.press(view.getByLabelText('Confirm order review'));
     const placeOrderBtn = view.getByLabelText('Place COD Order • ₹585.90');
     expect(placeOrderBtn.props.accessibilityState.disabled).toBe(false);
 
@@ -388,7 +388,6 @@ describe('CheckoutScreen', () => {
     const view = await renderCheckout();
     await waitFor(() => expect(view.getByText('Final Payable Amount')).toBeTruthy());
 
-    await fireEvent.press(view.getByLabelText('Confirm order review'));
     await fireEvent.press(view.getByLabelText('Place COD Order • ₹585.90'));
 
     await waitFor(() =>
@@ -409,7 +408,6 @@ describe('CheckoutScreen', () => {
     const view = await renderCheckout();
     await waitFor(() => expect(view.getByText('Final Payable Amount')).toBeTruthy());
 
-    await fireEvent.press(view.getByLabelText('Confirm order review'));
     const pressPromise = fireEvent.press(view.getByLabelText('Place COD Order • ₹585.90'));
 
     await waitFor(() => {

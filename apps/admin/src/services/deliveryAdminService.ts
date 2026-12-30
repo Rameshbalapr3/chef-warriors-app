@@ -96,6 +96,7 @@ export async function cancelDeliveryAssignment(params: {
 export async function updateDeliveryStaffStatus(params: {
   userId: string;
   isActive?: boolean;
+  phone?: string | null;
   vehicleType?: string | null;
   vehicleNumber?: string | null;
 }): Promise<void> {
@@ -110,6 +111,7 @@ export async function updateDeliveryStaffStatus(params: {
       action: 'update_staff',
       user_id: params.userId,
       is_active: params.isActive,
+      phone: params.phone,
       vehicle_type: params.vehicleType,
       vehicle_number: params.vehicleNumber,
     }),

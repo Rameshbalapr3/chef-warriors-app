@@ -25,7 +25,7 @@ const DELIVERY_TAB_CONFIG: Record<
     inactiveIcon: keyof typeof Ionicons.glyphMap;
   }
 > = {
-  index: { label: 'Queue', activeIcon: 'bicycle', inactiveIcon: 'bicycle-outline' },
+  index: { label: 'Deliveries', activeIcon: 'bicycle', inactiveIcon: 'bicycle-outline' },
   active: { label: 'Active', activeIcon: 'navigate', inactiveIcon: 'navigate-outline' },
   history: { label: 'History', activeIcon: 'time', inactiveIcon: 'time-outline' },
   profile: { label: 'Profile', activeIcon: 'person', inactiveIcon: 'person-outline' },
@@ -50,6 +50,7 @@ function DeliveryTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
       ]}>
       <View style={[styles.innerRow, { maxWidth: contentMaxWidth }]}>
         {state.routes.map((route, index) => {
+          if (route.name === 'active') return null;
           const isFocused = state.index === index;
           const options = descriptors[route.key]?.options;
           const config = DELIVERY_TAB_CONFIG[route.name as DeliveryTabName] ?? {
@@ -144,8 +145,8 @@ export default function DeliveryTabsLayout() {
   return (
     <DeliveryTrackerProvider driverId={user.id}>
       <Tabs tabBar={(props) => <DeliveryTabBar {...props} />} screenOptions={{ headerShown: false }}>
-        <Tabs.Screen name="index" options={{ title: 'Delivery Queue' }} />
-        <Tabs.Screen name="active" options={{ title: 'Active Delivery' }} />
+        <Tabs.Screen name="index" options={{ title: 'Deliveries' }} />
+        <Tabs.Screen name="active" options={{ href: null, title: 'Active Delivery' }} />
         <Tabs.Screen name="history" options={{ title: 'Delivery History' }} />
         <Tabs.Screen name="profile" options={{ title: 'Partner Profile' }} />
       </Tabs>

@@ -211,3 +211,9 @@ export async function updateAdminCoupon(
   });
   return res.coupon;
 }
+
+export async function deleteAdminCoupon(couponId: string): Promise<void> {
+  await apiJson(`/api/coupons?id=${encodeURIComponent(couponId)}`, {
+    method: 'DELETE',
+  });
+}

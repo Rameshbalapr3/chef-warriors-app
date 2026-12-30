@@ -203,11 +203,7 @@ describe('Customer E2E Checkout Flow Integration', () => {
       });
 
     const view = await renderWithProviders(<CheckoutScreen />);
-    await waitFor(() => expect(view.getByLabelText('Confirm order review')).toBeTruthy());
-
-    await act(async () => {
-      fireEvent.press(view.getByLabelText('Confirm order review'));
-    });
+    await waitFor(() => expect(view.getByText(/Place COD Order/i)).toBeTruthy());
 
     const placeBtn = view.getByText(/Place COD Order/i);
     await act(async () => {

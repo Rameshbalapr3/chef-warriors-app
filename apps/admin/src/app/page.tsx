@@ -1,8 +1,8 @@
 'use client';
 
-import { ArrowRight, Bell, RefreshCw, Truck, UtensilsCrossed } from 'lucide-react';
+import { ArrowRight, Bell, RefreshCw, Truck, Users, UtensilsCrossed } from 'lucide-react';
 import Link from 'next/link';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AdminGuard } from '@/components/AdminGuard';
 import { AdminShell } from '@/components/AdminShell';
@@ -14,6 +14,7 @@ import {
   PAYMENT_STATUS_TEXT,
   STATUS_TONE,
   WORKFLOW_STATUS_LABELS,
+  computeDashboardRevenueSummary,
 } from '@/lib/orderWorkflow';
 import { getSupabaseBrowserClient } from '@/lib/supabaseClient';
 import { fetchDashboardSummary } from '@/services/adminOrderService';
@@ -49,6 +50,8 @@ export default function AdminDashboardPage() {
   const { staffProfile } = useAdminAuth();
   const [stats, setStats] = useState<DashboardStats>(EMPTY_STATS);
   const [recentOrders, setRecentOrders] = useState<AdminOrder[]>([]);
+  const [allOrders, setAllOrders] = useState<AdminOrder[]>([]);
+  const [revenueRange, setRevenueRange] = useState<'today' | '7d' | 'all'>('today');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [storeOpenStatus, setStoreOpenStatus] = useState<{
@@ -63,6 +66,7 @@ export default function AdminDashboardPage() {
       const data = await fetchDashboardSummary();
       setStats(data.stats);
       setRecentOrders(data.recentOrders);
+      setAllOrders(data.orders ?? data.recentOrders);
 
       if (isAdminSupabaseConfigured()) {
         const supabase = getSupabaseBrowserClient();
@@ -109,6 +113,11 @@ export default function AdminDashboardPage() {
   }, [loadSummary, staffProfile]);
 
   const isAdmin = staffProfile?.role === 'admin';
+
+  const financials = useMemo(
+    () => computeDashboardRevenueSummary(allOrders, revenueRange),
+    [allOrders, revenueRange],
+  );
 
   const kpis: Array<{
     label: string;
@@ -182,6 +191,10 @@ export default function AdminDashboardPage() {
                   <UtensilsCrossed size={15} />
                   <span>Menu</span>
                 </Link>
+                <Link href="/customers" className="btn btn-outline">
+                  <Users size={15} />
+                  <span>Customers</span>
+                </Link>
               </>
             ) : null}
             <Link href="/orders" className="btn btn-primary">
@@ -254,6 +267,57 @@ export default function AdminDashboardPage() {
               </div>
             ) : null}
 
+            {/* Revenue & Payment Summary */}
+            <section className="card" aria-label="Sales Summary">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  marginBottom: 12,
+                }}>
+                <strong style={{ fontSize: 15 }}>Sales &amp; Cash Summary</strong>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(
+                    [
+                      ['today', 'Today'],
+                      ['7d', 'Last 7 Days'],
+                      ['all', 'All Time'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`settings-tab-pill ${revenueRange === key ? 'active' : ''}`}
+                      onClick={() => setRevenueRange(key)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="kpi-grid">
+                <div className="card kpi-card" style={{ background: 'var(--bg)' }}>
+                  <span className="kpi-label">Gross Sales</span>
+                  <span className="kpi-value">{formatPaise(financials.grossSalesPaise)}</span>
+                </div>
+                <div className="card kpi-card" style={{ background: 'var(--bg)' }}>
+                  <span className="kpi-label">COD Pending</span>
+                  <span className="kpi-value">{formatPaise(financials.codPendingPaise)}</span>
+                </div>
+                <div className="card kpi-card" style={{ background: 'var(--bg)' }}>
+                  <span className="kpi-label">COD Collected</span>
+                  <span className="kpi-value">{formatPaise(financials.codCollectedPaise)}</span>
+                </div>
+                <div className="card kpi-card" style={{ background: 'var(--bg)' }}>
+                  <span className="kpi-label">Online Paid</span>
+                  <span className="kpi-value">{formatPaise(financials.onlinePaidPaise)}</span>
+                </div>
+              </div>
+            </section>
+
             <section className="kpi-grid kpi-grid-3" aria-label="Dashboard Statistics">
               {kpis.map((item) => (
                 <Link
@@ -270,6 +334,46 @@ export default function AdminDashboardPage() {
                 </Link>
               ))}
             </section>
+
+            {financials.topItems.length > 0 ? (
+              <section className="card" aria-label="Top Selling Dishes">
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: 10,
+                  }}>
+                  <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Top Selling Dishes</h2>
+                  {isAdmin ? (
+                    <Link
+                      href="/menu"
+                      style={{ fontSize: 13, fontWeight: 700, color: 'var(--primary)' }}>
+                      Menu →
+                    </Link>
+                  ) : null}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {financials.topItems.map((item) => (
+                    <div
+                      key={item.name}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        fontSize: 13,
+                        paddingBottom: 8,
+                        borderBottom: '1px solid var(--border)',
+                      }}>
+                      <strong>{item.name}</strong>
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        <strong>{item.quantity}</strong> sold • {formatPaise(item.revenuePaise)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
 
             <section className="card">
               <div

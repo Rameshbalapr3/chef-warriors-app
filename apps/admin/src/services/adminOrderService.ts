@@ -71,9 +71,10 @@ export async function signOutAdminStaff(): Promise<void> {
 export async function fetchDashboardSummary(): Promise<{
   stats: DashboardStats;
   recentOrders: AdminOrder[];
+  orders?: AdminOrder[];
 }> {
   if (!isAdminSupabaseConfigured()) {
-    return { stats: computeDashboardStats([]), recentOrders: [] };
+    return { stats: computeDashboardStats([]), recentOrders: [], orders: [] };
   }
 
   const supabase = getSupabaseBrowserClient();
@@ -88,6 +89,7 @@ export async function fetchDashboardSummary(): Promise<{
   return {
     stats: computeDashboardStats(orders),
     recentOrders: orders.slice(0, 8),
+    orders,
   };
 }
 

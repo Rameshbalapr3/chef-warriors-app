@@ -53,6 +53,7 @@ jest.mock('@/services/catalogService', () => ({
   fetchAdminCoupons: jest.fn(),
   createAdminCoupon: jest.fn(),
   updateAdminCoupon: jest.fn(),
+  deleteAdminCoupon: jest.fn(),
 }));
 
 const sampleCategory: AdminCategory = {
@@ -255,11 +256,15 @@ describe('Menu Management & Coupon UI', () => {
       code: 'SAVE50',
       discount_type: 'flat_paise',
       discount_value: 5000,
+      current_uses: 0,
     });
     (catalogService.updateAdminCoupon as jest.Mock).mockImplementation(async (input) => ({
       ...sampleCoupon,
+      code: input.id === '55555555-5555-4555-8555-555555555555' ? 'SAVE50' : sampleCoupon.code,
+      current_uses: input.id === '55555555-5555-4555-8555-555555555555' ? 0 : sampleCoupon.current_uses,
       ...input,
     }));
+    (catalogService.deleteAdminCoupon as jest.Mock).mockResolvedValue(undefined);
 
     render(<CouponsManagementPage />);
     await waitFor(() => expect(screen.getByText('DEVWELCOME')).toBeInTheDocument());
@@ -298,6 +303,15 @@ describe('Menu Management & Coupon UI', () => {
     await waitFor(() =>
       expect(catalogService.updateAdminCoupon).toHaveBeenCalledWith(
         expect.objectContaining({ is_active: false }),
+      ),
+    );
+
+    // Unused coupon (current_uses === 0) supports safe 2-click delete
+    fireEvent.click(screen.getByRole('button', { name: 'Delete coupon SAVE50' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }));
+    await waitFor(() =>
+      expect(catalogService.deleteAdminCoupon).toHaveBeenCalledWith(
+        '55555555-5555-4555-8555-555555555555',
       ),
     );
   });

@@ -139,11 +139,24 @@ export default function TrackingScreen() {
   const driverLocation = detailQuery.data?.latestDriverLocation ?? null;
   const deliveryAssignment = detailQuery.data?.deliveryAssignment ?? null;
 
+  const [regeneratingOtp, setRegeneratingOtp] = useState(false);
+
   const otpQuery = useQuery({
     queryKey: ['customer-delivery-otp', id, userId],
     queryFn: () => fetchCustomerDeliveryOtp(id!),
     enabled: Boolean(id && userId && order?.status === 'out_for_delivery'),
   });
+
+  const handleRegenerateOtp = async () => {
+    if (!id || !userId || regeneratingOtp) return;
+    setRegeneratingOtp(true);
+    try {
+      const refreshed = await fetchCustomerDeliveryOtp(id, { regenerate: true });
+      qc.setQueryData(['customer-delivery-otp', id, userId], refreshed);
+    } finally {
+      setRegeneratingOtp(false);
+    }
+  };
 
   const needsGeocodeFallback = Boolean(
     !isTestEnv &&
@@ -439,6 +452,32 @@ export default function TrackingScreen() {
                 <Text style={[styles.updatedText, { color: colors.textSecondary }]}>
                   Share this OTP with your delivery partner at handover.
                 </Text>
+              </View>
+            </View>
+          ) : order.status === 'out_for_delivery' &&
+            otpQuery.data &&
+            !otpQuery.data.otp &&
+            (otpQuery.data.reason === 'otp_unavailable' ||
+              otpQuery.data.reason === 'otp_locked' ||
+              otpQuery.data.reason === 'unavailable') ? (
+            <View
+              style={[
+                styles.honestBanner,
+                { backgroundColor: colors.surfaceTint, borderColor: colors.warning },
+              ]}>
+              <Ionicons name="refresh-circle-outline" size={18} color={colors.warning} />
+              <View style={{ flex: 1, gap: 6 }}>
+                <Text style={[styles.honestText, { color: colors.text, fontWeight: '700' }]}>
+                  Delivery OTP expired or needs refresh
+                </Text>
+                <AppButton
+                  title="Generate New OTP"
+                  size="sm"
+                  variant="secondary"
+                  fullWidth={false}
+                  loading={regeneratingOtp}
+                  onPress={() => void handleRegenerateOtp()}
+                />
               </View>
             </View>
           ) : null}

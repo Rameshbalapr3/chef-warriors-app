@@ -220,6 +220,10 @@ describe('Admin Portal Authentication, Dashboard & Orders Management', () => {
     expect(screen.getByText('New Orders')).toBeInTheDocument();
     expect(screen.getByText('Total COD Orders')).toBeInTheDocument();
     expect(screen.getByText('CW-20261226-ADM01')).toBeInTheDocument();
+    expect(screen.getByText('Gross Sales')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All Time' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'All Time' }));
+    expect(screen.getByText('Top Selling Dishes')).toBeInTheDocument();
     expect(screen.getByText(/3 new orders • 1 ready for pickup/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Accept Orders/i })).toHaveAttribute('href', '/orders');
     expect(screen.getByRole('link', { name: /Assign Rider/i })).toHaveAttribute(

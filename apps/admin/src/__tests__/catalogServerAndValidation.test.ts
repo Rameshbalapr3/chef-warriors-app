@@ -19,6 +19,7 @@ import {
   type AdminDbClient,
   type AdminServerDeps,
 } from '@/server/catalogHandlers';
+import { handleListCustomers } from '@/server/customerHandlers';
 import { handleMenuImageUpload } from '@/server/storageHandlers';
 
 const ADMIN_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -350,13 +351,14 @@ describe('Admin Menu, Variants, Add-ons, Storage & Coupon Server Handlers', () =
     expect(validateMenuImageFile({ type: 'image/png', size: 6 * 1024 * 1024 }).ok).toBe(false);
     expect(validateMenuImageFile({ type: 'image/webp', size: 500_000 }).ok).toBe(true);
 
+    const usedCouponId = '55555555-5555-4555-8555-555555555555';
     const { client, removedPaths, uploadedPaths } = createCatalogMock({
       categories: [],
       products: [],
       product_variants: [],
       product_addon_groups: [],
       addons: [],
-      coupons: [],
+      coupons: [{ id: usedCouponId, code: 'USED10', current_uses: 3 }],
     });
     const deps = makeDeps(client, true);
 
@@ -399,5 +401,98 @@ describe('Admin Menu, Variants, Add-ons, Storage & Coupon Server Handlers', () =
       deps,
     );
     expect(couponCreate.status).toBe(201);
+    const createdId = String((couponCreate.body.coupon as { id: string }).id);
+
+    // Unused coupon deletes cleanly
+    const couponDelete = await handleCouponsMutation(
+      new Request(`https://admin.local/api/coupons?id=${createdId}`, { method: 'DELETE' }),
+      deps,
+    );
+    expect(couponDelete.status).toBe(200);
+
+    // Used coupon is blocked with 409 COUPON_IN_USE
+    const blockedDelete = await handleCouponsMutation(
+      new Request(`https://admin.local/api/coupons?id=${usedCouponId}`, { method: 'DELETE' }),
+      deps,
+    );
+    expect(blockedDelete.status).toBe(409);
+    expect((blockedDelete.body.error as { code: string }).code).toBe('COUPON_IN_USE');
+  });
+
+  it('lists aggregated customers for admin and blocks kitchen_staff', async () => {
+    const kitchenDeps: AdminServerDeps = {
+      requireAdmin: async () => ({
+        ok: false,
+        status: 403,
+        code: 'ADMIN_ONLY',
+        message: 'Only restaurant administrators can manage menu items, images, or coupons.',
+      }),
+    };
+    const denied = await handleListCustomers(
+      new Request('https://admin.local/api/customers', { method: 'GET' }),
+      kitchenDeps,
+    );
+    expect(denied.status).toBe(403);
+
+    const mockDb: AdminDbClient = {
+      from(table: string) {
+        const rows =
+          table === 'profiles'
+            ? [
+                {
+                  id: 'cust-1',
+                  full_name: 'Aarav',
+                  phone: '+919900000001',
+                  email: 'aarav@example.com',
+                  created_at: '2026-12-01T00:00:00.000Z',
+                },
+              ]
+            : [
+                {
+                  id: 'ord-1',
+                  user_id: 'cust-1',
+                  order_number: 'CW-1',
+                  status: 'delivered',
+                  total_paise: 30000,
+                  placed_at: '2026-12-29T10:00:00.000Z',
+                  created_at: '2026-12-29T10:00:00.000Z',
+                },
+                {
+                  id: 'ord-2',
+                  user_id: 'cust-1',
+                  order_number: 'CW-2',
+                  status: 'cancelled',
+                  total_paise: 20000,
+                  placed_at: '2026-12-28T10:00:00.000Z',
+                  created_at: '2026-12-28T10:00:00.000Z',
+                },
+              ];
+        const chain = {
+          select: () => chain,
+          eq: () => chain,
+          order: () => chain,
+          limit: async () => ({ data: rows, error: null }),
+        };
+        return chain;
+      },
+    };
+    const adminDeps: AdminServerDeps = {
+      requireAdmin: async () => ({
+        ok: true,
+        userId: ADMIN_ID,
+        role: 'admin',
+        serviceClient: mockDb,
+        userClient: mockDb,
+      }),
+    };
+    const res = await handleListCustomers(
+      new Request('https://admin.local/api/customers', { method: 'GET' }),
+      adminDeps,
+    );
+    expect(res.status).toBe(200);
+    const list = res.body.customers as Array<{ order_count: number; total_spent_paise: number }>;
+    expect(list).toHaveLength(1);
+    expect(list[0].order_count).toBe(2);
+    expect(list[0].total_spent_paise).toBe(30000);
   });
 });

@@ -286,6 +286,7 @@ export async function publishDeliveryLocationPing(params: {
 
 export async function fetchCustomerDeliveryOtp(
   orderId: string,
+  options?: { regenerate?: boolean },
 ): Promise<CustomerDeliveryOtpResponse> {
   if (!isSupabaseConfigured() || !orderId) {
     return { available: false, otp: null, reason: 'unconfigured' };
@@ -294,7 +295,10 @@ export async function fetchCustomerDeliveryOtp(
   const { data, error } = await supabase.functions.invoke<CustomerDeliveryOtpResponse>(
     'get-delivery-otp',
     {
-      body: { order_id: orderId },
+      body: {
+        order_id: orderId,
+        ...(options?.regenerate ? { regenerate: true } : {}),
+      },
     },
   );
   if (error || !data) {

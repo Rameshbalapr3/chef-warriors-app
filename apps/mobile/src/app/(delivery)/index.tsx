@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import * as Linking from 'expo-linking';
 import { router } from 'expo-router';
-import React, { useCallback, useMemo, useState } from 'react';
-import { Modal, RefreshControl, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Modal, Pressable, RefreshControl, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { AppInput } from '@/components/ui/AppInput';
@@ -14,9 +15,11 @@ import { useAuth } from '@/features/auth/AuthContext';
 import {
   DELIVERY_ASSIGNMENT_STATUS_LABELS,
   DELIVERY_STATUS_TONE,
+  buildExternalMapsUrl,
   isActiveDeliveryAssignmentStatus,
 } from '@/features/delivery/deliveryStatus';
 import { useDeliveryStaffRealtime } from '@/features/delivery/useDeliveryRealtime';
+import { triggerTapHaptic } from '@/lib/haptics';
 import { formatPaise } from '@/lib/money';
 import {
   fetchMyDeliveryAssignments,
@@ -26,6 +29,38 @@ import {
 } from '@/services/deliveryService';
 import { AppRadius, AppShadows, AppSpacing, AppTypography } from '@/theme/tokens';
 import { useAppTheme } from '@/theme/useAppTheme';
+
+const REJECT_REASON_CHIPS = [
+  'Too far from my zone',
+  'Bike / vehicle issue',
+  'Ending shift now',
+  'Phone battery low',
+];
+
+function playNewDeliveryAlertTone(): void {
+  try {
+    const AudioCtx =
+      typeof window !== 'undefined'
+        ? window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        : undefined;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(740, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(980, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.14, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.35);
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
 
 export default function DeliveryDashboardScreen() {
   const { colors } = useAppTheme();
@@ -38,6 +73,7 @@ export default function DeliveryDashboardScreen() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [rejectOrderId, setRejectOrderId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const prevPendingCountRef = useRef<number | null>(null);
 
   const staffQuery = useQuery({
     queryKey: ['delivery-staff-profile', driverId],
@@ -67,6 +103,17 @@ export default function DeliveryDashboardScreen() {
     () => items.filter((item) => item.assignment.status === 'assigned'),
     [items],
   );
+
+  useEffect(() => {
+    if (
+      prevPendingCountRef.current !== null &&
+      pendingAssignments.length > prevPendingCountRef.current
+    ) {
+      triggerTapHaptic('medium');
+      playNewDeliveryAlertTone();
+    }
+    prevPendingCountRef.current = pendingAssignments.length;
+  }, [pendingAssignments.length]);
   const acceptedActive = useMemo(
     () =>
       items.filter(
@@ -80,6 +127,20 @@ export default function DeliveryDashboardScreen() {
     () => items.filter((item) => item.assignment.status === 'delivered').length,
     [items],
   );
+  const todayCodCollectedPaise = useMemo(() => {
+    const today = new Date();
+    return items.reduce((sum, { assignment, order }) => {
+      if (assignment.status !== 'delivered' || order.payment_method !== 'cod') return sum;
+      const deliveredIso = assignment.delivered_at ?? order.delivered_at ?? assignment.updated_at;
+      if (!deliveredIso) return sum;
+      const d = new Date(deliveredIso);
+      const isToday =
+        d.getFullYear() === today.getFullYear() &&
+        d.getMonth() === today.getMonth() &&
+        d.getDate() === today.getDate();
+      return isToday ? sum + order.total_paise : sum;
+    }, 0);
+  }, [items]);
 
   const isOnlineOrBusy =
     staffProfile?.availability_status === 'available' ||
@@ -240,6 +301,17 @@ export default function DeliveryDashboardScreen() {
           <Text style={[styles.statNum, { color: colors.success }]}>{completedCount}</Text>
           <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Completed</Text>
         </View>
+        <View
+          style={[
+            styles.statBox,
+            AppShadows.xs,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <Text style={[styles.statNum, { color: colors.text }]}>
+            {formatPaise(todayCodCollectedPaise)}
+          </Text>
+          <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Today COD Cash</Text>
+        </View>
       </View>
 
       {actionError ? (
@@ -257,6 +329,16 @@ export default function DeliveryDashboardScreen() {
       {/* New Assigned Orders awaiting Accept/Reject */}
       {pendingAssignments.length > 0 ? (
         <View style={styles.section}>
+          <View
+            style={[
+              styles.alertBanner,
+              { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+            ]}>
+            <Ionicons name="notifications" size={18} color={colors.primary} />
+            <Text style={[styles.metaBold, { color: colors.primary, flex: 1 }]}>
+              New Delivery Assigned — Tap Accept to start!
+            </Text>
+          </View>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>
             New Delivery Assignment ({pendingAssignments.length})
           </Text>
@@ -330,38 +412,79 @@ export default function DeliveryDashboardScreen() {
             }
           />
         ) : (
-          acceptedActive.map(({ assignment, order }) => (
-            <View
-              key={assignment.id}
-              style={[
-                styles.card,
-                AppShadows.xs,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}>
-              <View style={styles.rowBetween}>
-                <Text style={[styles.orderNum, { color: colors.text }]}>{order.order_number}</Text>
-                <StatusPill
-                  label={DELIVERY_ASSIGNMENT_STATUS_LABELS[assignment.status]}
-                  tone={DELIVERY_STATUS_TONE[assignment.status]}
-                  showDot
+          acceptedActive.map(({ assignment, order }) => {
+            const addrText = [
+              order.address_snapshot.address_line?.replace(/\n+/g, ', '),
+              order.address_snapshot.locality,
+              order.address_snapshot.city,
+              order.address_snapshot.postal_code,
+            ]
+              .filter(Boolean)
+              .join(', ');
+            const mapsUrl = buildExternalMapsUrl({
+              latitude: order.address_snapshot.latitude,
+              longitude: order.address_snapshot.longitude,
+              addressText: addrText,
+            });
+            const customerPhone = order.address_snapshot.phone || order.customer_phone;
+            return (
+              <View
+                key={assignment.id}
+                style={[
+                  styles.card,
+                  AppShadows.md,
+                  { backgroundColor: colors.surface, borderColor: colors.primary },
+                ]}>
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.orderNum, { color: colors.text }]}>{order.order_number}</Text>
+                  <StatusPill
+                    label={DELIVERY_ASSIGNMENT_STATUS_LABELS[assignment.status]}
+                    tone={DELIVERY_STATUS_TONE[assignment.status]}
+                    showDot
+                  />
+                </View>
+                <Text style={[styles.metaBold, { color: colors.text }]}>
+                  {order.address_snapshot.recipient_name || order.customer_name} •{' '}
+                  {order.payment_method === 'cod'
+                    ? `Collect Cash: ${formatPaise(order.total_paise)}`
+                    : 'Prepaid Order'}
+                </Text>
+                <Text style={[styles.meta, { color: colors.textSecondary }]} numberOfLines={2}>
+                  {addrText}
+                </Text>
+                <View style={styles.btnRow}>
+                  {customerPhone ? (
+                    <AppButton
+                      title="Call"
+                      size="sm"
+                      variant="outline"
+                      leftIcon="call-outline"
+                      style={{ flex: 1 }}
+                      onPress={() => void Linking.openURL(`tel:${customerPhone}`)}
+                    />
+                  ) : null}
+                  {mapsUrl ? (
+                    <AppButton
+                      title="Directions"
+                      size="sm"
+                      variant="outline"
+                      leftIcon="navigate-outline"
+                      style={{ flex: 1 }}
+                      onPress={() => void Linking.openURL(mapsUrl)}
+                    />
+                  ) : null}
+                </View>
+                <AppButton
+                  title="Open Delivery Workflow"
+                  size="sm"
+                  leftIcon="arrow-forward"
+                  onPress={() =>
+                    router.push({ pathname: '/delivery/[id]', params: { id: order.id } })
+                  }
                 />
               </View>
-              <Text style={[styles.metaBold, { color: colors.text }]}>
-                {order.customer_name} • {order.address_snapshot.locality}
-              </Text>
-              <Text style={[styles.meta, { color: colors.textSecondary }]} numberOfLines={2}>
-                {order.address_snapshot.address_line.replace(/\n+/g, ', ')}
-              </Text>
-              <AppButton
-                title="Open Delivery Workflow"
-                size="sm"
-                leftIcon="navigate-outline"
-                onPress={() =>
-                  router.push({ pathname: '/delivery/[id]', params: { id: order.id } })
-                }
-              />
-            </View>
-          ))
+            );
+          })
         )}
       </View>
 
@@ -385,6 +508,29 @@ export default function DeliveryDashboardScreen() {
                 color={colors.textMuted}
                 onPress={() => setRejectOrderId(null)}
               />
+            </View>
+            <View style={styles.chipWrap}>
+              {REJECT_REASON_CHIPS.map((chip) => (
+                <Pressable
+                  key={chip}
+                  onPress={() => setRejectReason(chip)}
+                  style={[
+                    styles.reasonChip,
+                    {
+                      backgroundColor:
+                        rejectReason === chip ? colors.primarySoft : colors.surfaceTint,
+                      borderColor: rejectReason === chip ? colors.primary : colors.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: rejectReason === chip ? colors.primary : colors.textSecondary },
+                    ]}>
+                    {chip}
+                  </Text>
+                </Pressable>
+              ))}
             </View>
             <AppInput
               label="Rejection Reason (Required)"
@@ -472,6 +618,30 @@ const styles = StyleSheet.create({
   },
   section: {
     gap: AppSpacing.sm,
+  },
+  alertBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: AppSpacing.sm,
+    borderWidth: 1,
+    borderRadius: AppRadius.lg,
+    paddingHorizontal: AppSpacing.md,
+    paddingVertical: AppSpacing.sm,
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: AppSpacing.xs,
+  },
+  reasonChip: {
+    borderWidth: 1,
+    borderRadius: AppRadius.pill,
+    paddingHorizontal: AppSpacing.sm,
+    paddingVertical: 6,
+  },
+  chipText: {
+    ...AppTypography.caption,
+    fontWeight: '700',
   },
   sectionTitle: {
     ...AppTypography.h3,

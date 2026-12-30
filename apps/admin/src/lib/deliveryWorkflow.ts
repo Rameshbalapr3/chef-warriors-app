@@ -128,7 +128,10 @@ export function buildDeliveryOverview(params: {
       continue;
     }
 
-    if (assignment?.status === 'failed') {
+    if (
+      assignment?.status === 'failed' ||
+      (assignment?.status === 'cancelled' && order.status === 'out_for_delivery')
+    ) {
       failedDeliveries.push(entry);
       continue;
     }

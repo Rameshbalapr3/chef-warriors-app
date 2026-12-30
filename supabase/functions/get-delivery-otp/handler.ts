@@ -1,6 +1,13 @@
 import { UUID_REGEX, type ServiceDbClient } from '../_shared/checkout.ts';
 import { corsHeaders, errorResponse, jsonResponse } from '../_shared/cors.ts';
-import { decryptOtpForCustomer, resolveDeliveryOtpSecret } from '../_shared/deliveryWorkflow.ts';
+import {
+  decryptOtpForCustomer,
+  encryptOtpForCustomer,
+  generateDeliveryOtp,
+  generateOtpSalt,
+  hashDeliveryOtp,
+  resolveDeliveryOtpSecret,
+} from '../_shared/deliveryWorkflow.ts';
 
 export interface GetDeliveryOtpDeps {
   requireAuthenticatedUser: (req: Request) => Promise<{ user: { id: string } }>;
@@ -25,7 +32,7 @@ export async function handleGetDeliveryOtpRequest(
     const { user } = await deps.requireAuthenticatedUser(req);
     const serviceClient = deps.createServiceClient();
 
-    let body: { order_id?: string };
+    let body: { order_id?: string; regenerate?: boolean };
     try {
       const parsed = (await req.json()) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -100,17 +107,84 @@ export async function handleGetDeliveryOtpRequest(
       } | null;
     };
 
+    const secretKey = resolveDeliveryOtpSecret(deps.getOtpEncryptionSecret());
+    if (!secretKey) {
+      return errorResponse('OTP_SECRET_UNCONFIGURED', 'Server OTP decryption is unavailable.', 503);
+    }
+
+    const shouldRegenerate =
+      body.regenerate === true &&
+      (!secretRow ||
+        (!secretRow.verified_at &&
+          (new Date(secretRow.expires_at).getTime() <= Date.now() ||
+            secretRow.attempts >= secretRow.max_attempts)));
+
+    if (shouldRegenerate) {
+      const freshOtp = generateDeliveryOtp(6);
+      const otpSalt = generateOtpSalt();
+      const otpHash = hashDeliveryOtp(freshOtp, otpSalt);
+      const otpCiphertext = encryptOtpForCustomer({
+        otp: freshOtp,
+        assignmentId: assignment.id,
+        orderId: orderRow.id,
+        serverSecret: secretKey,
+      });
+      const expiresAt = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString();
+
+      if (secretRow) {
+        await serviceClient
+          .from('delivery_otp_secrets')
+          .update({
+            otp_hash: otpHash,
+            otp_salt: otpSalt,
+            otp_ciphertext: otpCiphertext,
+            expires_at: expiresAt,
+            attempts: 0,
+            verified_at: null,
+          })
+          .eq('delivery_assignment_id', assignment.id);
+      } else {
+        await serviceClient.from('delivery_otp_secrets').insert({
+          delivery_assignment_id: assignment.id,
+          otp_hash: otpHash,
+          otp_salt: otpSalt,
+          otp_ciphertext: otpCiphertext,
+          expires_at: expiresAt,
+          attempts: 0,
+          max_attempts: 5,
+        });
+      }
+
+      await serviceClient
+        .from('delivery_assignments')
+        .update({ otp_expires_at: expiresAt })
+        .eq('id', assignment.id);
+
+      return new Response(
+        JSON.stringify({
+          available: true,
+          otp: freshOtp,
+          expires_at: expiresAt,
+          delivery_status: assignment.status,
+          regenerated: true,
+        }),
+        {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          },
+        },
+      );
+    }
+
     if (!secretRow || secretRow.verified_at || new Date(secretRow.expires_at).getTime() <= Date.now()) {
       return jsonResponse({ available: false, otp: null, reason: 'otp_unavailable' }, 200);
     }
 
     if (secretRow.attempts >= secretRow.max_attempts) {
       return jsonResponse({ available: false, otp: null, reason: 'otp_locked' }, 200);
-    }
-
-    const secretKey = resolveDeliveryOtpSecret(deps.getOtpEncryptionSecret());
-    if (!secretKey) {
-      return errorResponse('OTP_SECRET_UNCONFIGURED', 'Server OTP decryption is unavailable.', 503);
     }
 
     const otp = decryptOtpForCustomer({

@@ -2,6 +2,7 @@
 
 import {
   Bell,
+  Download,
   ExternalLink,
   Phone,
   Printer,
@@ -21,7 +22,6 @@ import { useAdminAuth } from '@/features/auth/AdminAuthContext';
 import { isAdminSupabaseConfigured } from '@/lib/env';
 import { formatPaise } from '@/lib/money';
 import {
-  ADMIN_FILTER_STATUSES,
   PAYMENT_METHOD_TEXT,
   PAYMENT_STATUS_TEXT,
   STATUS_TONE,
@@ -38,7 +38,16 @@ import {
   updateOrderStatusServerSide,
   type DateRangeFilter,
 } from '@/services/adminOrderService';
-import type { AdminOrder, OrderStatus, OrderStatusHistoryEntry } from '@/types/admin';
+import {
+  assignOrReassignDelivery,
+  fetchAdminDeliveryOverview,
+} from '@/services/deliveryAdminService';
+import type {
+  AdminOrder,
+  DeliveryStaffMember,
+  OrderStatus,
+  OrderStatusHistoryEntry,
+} from '@/types/admin';
 
 let ordersChannelSeq = 0;
 
@@ -50,7 +59,46 @@ const QUICK_STATUS_PILLS: Array<{ value: 'all' | OrderStatus; label: string }> =
   { value: 'ready_for_pickup', label: 'Ready' },
   { value: 'out_for_delivery', label: 'Out for Delivery' },
   { value: 'delivered', label: 'Delivered' },
+  { value: 'cancelled', label: 'Cancelled' },
+  { value: 'rejected', label: 'Rejected' },
 ];
+
+function escapeCsvCell(value: unknown): string {
+  const raw = String(value ?? '').replace(/\r?\n/g, ' ');
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function downloadOrdersCsv(orders: AdminOrder[]): void {
+  const headers = [
+    'Order Number',
+    'Placed At',
+    'Status',
+    'Customer Name',
+    'Customer Phone',
+    'Payment Method',
+    'Payment Status',
+    'Total INR',
+  ];
+  const rows = orders.map((o) => [
+    escapeCsvCell(o.order_number),
+    escapeCsvCell(new Date(o.placed_at).toISOString()),
+    escapeCsvCell(WORKFLOW_STATUS_LABELS[o.status] ?? o.status),
+    escapeCsvCell(o.customer_name),
+    escapeCsvCell(o.customer_phone),
+    escapeCsvCell(PAYMENT_METHOD_TEXT[o.payment_method] ?? o.payment_method),
+    escapeCsvCell(PAYMENT_STATUS_TEXT[o.payment_status] ?? o.payment_status),
+    escapeCsvCell((o.total_paise / 100).toFixed(2)),
+  ]);
+  const csv = [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `orders-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 const REASON_PRESETS = [
   'Item out of stock',
@@ -178,6 +226,17 @@ export default function OrdersManagementPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [updatingActionKey, setUpdatingActionKey] = useState<string | null>(null);
+  const [assignedOrderIds, setAssignedOrderIds] = useState<Set<string>>(new Set());
+  const [assignedDriverNames, setAssignedDriverNames] = useState<Record<string, string>>({});
+
+  // Inline Assign Rider modal state
+  const [assignModalOrder, setAssignModalOrder] = useState<AdminOrder | null>(null);
+  const [availableDrivers, setAvailableDrivers] = useState<DeliveryStaffMember[]>([]);
+  const [loadingDrivers, setLoadingDrivers] = useState(false);
+  const [selectedDriverId, setSelectedDriverId] = useState('');
+  const [assignNotes, setAssignNotes] = useState('');
+  const [assigningDriver, setAssigningDriver] = useState(false);
 
   const seenPlacedIdsRef = useRef<Set<string> | null>(null);
 
@@ -231,6 +290,36 @@ export default function OrdersManagementPage() {
         }
         setOrders((prev) => (reset ? res.orders : [...prev, ...res.orders]));
         setHasMore(res.hasMore);
+
+        if (isAdminSupabaseConfigured() && res.orders.length > 0) {
+          const ids = res.orders.map((o) => o.id);
+          const { data: assignRows } = await getSupabaseBrowserClient()
+            .from('delivery_assignments')
+            .select('order_id, status, driver_name_snapshot')
+            .in('order_id', ids);
+          if (Array.isArray(assignRows)) {
+            const activeSet = new Set<string>();
+            const driverNames: Record<string, string> = {};
+            for (const row of assignRows as Array<{
+              order_id: string;
+              status: string;
+              driver_name_snapshot?: string | null;
+            }>) {
+              if (
+                row.status !== 'cancelled' &&
+                row.status !== 'rejected' &&
+                row.status !== 'pending_assignment'
+              ) {
+                activeSet.add(row.order_id);
+                if (row.driver_name_snapshot) {
+                  driverNames[row.order_id] = row.driver_name_snapshot;
+                }
+              }
+            }
+            setAssignedOrderIds(activeSet);
+            setAssignedDriverNames(driverNames);
+          }
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unable to load orders.');
       } finally {
@@ -280,6 +369,46 @@ export default function OrdersManagementPage() {
     [orders],
   );
 
+  const handleOpenAssignRider = async (order: AdminOrder) => {
+    setActionError(null);
+    setAssignModalOrder(order);
+    setAssignNotes('');
+    setSelectedDriverId('');
+    setLoadingDrivers(true);
+    try {
+      const overview = await fetchAdminDeliveryOverview();
+      setAvailableDrivers(overview.staffMembers);
+      const firstFree = overview.staffMembers.find(
+        (m) => m.is_active && m.availability_status === 'available',
+      );
+      setSelectedDriverId(firstFree?.user_id ?? '');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to load available riders.');
+    } finally {
+      setLoadingDrivers(false);
+    }
+  };
+
+  const handleConfirmAssignRider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignModalOrder || !selectedDriverId) return;
+    setAssigningDriver(true);
+    setActionError(null);
+    try {
+      await assignOrReassignDelivery({
+        orderId: assignModalOrder.id,
+        driverId: selectedDriverId,
+        notes: assignNotes.trim() || null,
+      });
+      setAssignModalOrder(null);
+      await loadOrders(true);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to assign rider.');
+    } finally {
+      setAssigningDriver(false);
+    }
+  };
+
   const executeStatusChange = async (
     order: AdminOrder,
     nextStatus: OrderStatus,
@@ -287,6 +416,7 @@ export default function OrdersManagementPage() {
   ) => {
     setActionError(null);
     setUpdatingOrderId(order.id);
+    setUpdatingActionKey(`${order.id}:${nextStatus}`);
     try {
       const result = await updateOrderStatusServerSide({
         orderId: order.id,
@@ -310,6 +440,7 @@ export default function OrdersManagementPage() {
       setActionError(err instanceof Error ? err.message : 'Unable to update order status.');
     } finally {
       setUpdatingOrderId(null);
+      setUpdatingActionKey(null);
     }
   };
 
@@ -364,6 +495,14 @@ export default function OrdersManagementPage() {
               onClick={() => setSoundEnabled((prev) => !prev)}>
               {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
               <span>{soundEnabled ? 'Sound On' : 'Muted'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              disabled={orders.length === 0}
+              onClick={() => downloadOrdersCsv(orders)}>
+              <Download size={15} />
+              <span>Export CSV</span>
             </button>
             <button
               type="button"
@@ -447,18 +586,6 @@ export default function OrdersManagementPage() {
 
           <select
             className="select"
-            aria-label="Filter by order status"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | OrderStatus)}>
-            {ADMIN_FILTER_STATUSES.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            className="select"
             aria-label="Filter by date"
             value={dateFilter}
             onChange={(e) => setDateFilter(e.target.value as DateRangeFilter)}>
@@ -531,9 +658,8 @@ export default function OrdersManagementPage() {
                 Number.isFinite(addrLat) &&
                 Number.isFinite(addrLng);
 
-              const showRiderShortcut =
-                staffProfile?.role === 'admin' &&
-                (order.status === 'ready_for_pickup' || order.status === 'out_for_delivery');
+              const hasDriverAssignment = assignedOrderIds.has(order.id);
+              const assignedDriverName = assignedDriverNames[order.id];
 
               return (
                 <article key={order.id} className="card order-card">
@@ -626,10 +752,48 @@ export default function OrdersManagementPage() {
                   </div>
 
                   <div className="order-card-actions">
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                      {hasDriverAssignment &&
+                      (order.status === 'ready_for_pickup' || order.status === 'out_for_delivery') ? (
+                        <Link
+                          href="/deliveries"
+                          className="btn btn-outline"
+                          style={{ borderColor: 'var(--primary)', color: 'var(--primary)' }}>
+                          <Truck size={14} />
+                          <span>
+                            {assignedDriverName
+                              ? `With Rider: ${assignedDriverName} • Track →`
+                              : 'With Rider • Track →'}
+                          </span>
+                        </Link>
+                      ) : null}
                       {allowedNext.map((nextStatus) => {
                         const isDestructive =
                           nextStatus === 'rejected' || nextStatus === 'cancelled';
+
+                        // After Ready for Pickup, handover goes cleanly to Rider assignment instead of manual dispatch
+                        if (
+                          nextStatus === 'out_for_delivery' &&
+                          staffProfile?.role === 'admin'
+                        ) {
+                          if (hasDriverAssignment) return null;
+                          return (
+                            <button
+                              key="assign_rider"
+                              type="button"
+                              disabled={isBusy}
+                              className="btn btn-primary"
+                              onClick={() => void handleOpenAssignRider(order)}>
+                              <Truck size={14} />
+                              <span>Assign Rider</span>
+                            </button>
+                          );
+                        }
+
+                        if (nextStatus === 'delivered' && hasDriverAssignment) {
+                          return null;
+                        }
+
                         return (
                           <button
                             key={nextStatus}
@@ -644,19 +808,15 @@ export default function OrdersManagementPage() {
                                 void executeStatusChange(order, nextStatus);
                               }
                             }}>
-                            {isBusy ? 'Updating...' : getNextActionLabel(nextStatus)}
+                            {updatingActionKey === `${order.id}:${nextStatus}`
+                              ? 'Updating...'
+                              : getNextActionLabel(nextStatus)}
                           </button>
                         );
                       })}
                     </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      {showRiderShortcut ? (
-                        <Link href="/deliveries" className="btn btn-outline">
-                          <Truck size={14} />
-                          <span>Rider</span>
-                        </Link>
-                      ) : null}
                       {order.customer_phone ? (
                         <a href={`tel:${order.customer_phone}`} className="btn btn-outline">
                           <Phone size={14} />
@@ -701,6 +861,112 @@ export default function OrdersManagementPage() {
             ) : null}
           </div>
         )}
+
+        {/* Inline Assign Rider Modal (Handover from Kitchen to Delivery) */}
+        {assignModalOrder ? (
+          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Assign Rider">
+            <form className="modal-panel" onSubmit={(e) => void handleConfirmAssignRider(e)}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 18 }}>
+                    Assign Rider — {assignModalOrder.order_number}
+                  </h2>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    Hand over this ready order to a delivery partner. They handle pickup, OTP &amp; completion.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  aria-label="Close assign rider"
+                  onClick={() => setAssignModalOrder(null)}>
+                  <X size={16} />
+                </button>
+              </div>
+
+              {loadingDrivers ? (
+                <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                  Checking available riders...
+                </div>
+              ) : availableDrivers.filter((d) => d.is_active && d.availability_status === 'available').length === 0 ? (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'var(--warning-soft, #FFF7ED)',
+                    color: 'var(--warning)',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    display: 'grid',
+                    gap: 8,
+                  }}>
+                  <span>
+                    No riders are currently Available (busy or offline). Check Delivery Management or send via self-delivery below.
+                  </span>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Link href="/deliveries" className="btn btn-outline">
+                      Open Delivery Management
+                    </Link>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={() => {
+                        const target = assignModalOrder;
+                        setAssignModalOrder(null);
+                        void executeStatusChange(target, 'out_for_delivery');
+                      }}>
+                      Self-Delivery (No Rider App)
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, fontWeight: 700 }}>
+                    Select Available Rider
+                    <select
+                      className="select"
+                      value={selectedDriverId}
+                      onChange={(e) => setSelectedDriverId(e.target.value)}>
+                      {availableDrivers
+                        .filter((d) => d.is_active && d.availability_status === 'available')
+                        .map((driver) => (
+                          <option key={driver.user_id} value={driver.user_id}>
+                            {driver.full_name}
+                            {driver.vehicle_type ? ` (${driver.vehicle_type})` : ''}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, fontWeight: 700 }}>
+                    Note for Rider (Optional)
+                    <textarea
+                      className="textarea"
+                      rows={2}
+                      value={assignNotes}
+                      onChange={(e) => setAssignNotes(e.target.value)}
+                      placeholder="e.g. Collect COD cash, hot bag packed"
+                    />
+                  </label>
+                </>
+              )}
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => setAssignModalOrder(null)}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={!selectedDriverId || assigningDriver || loadingDrivers}>
+                  {assigningDriver ? 'Assigning...' : 'Hand Over to Rider'}
+                </button>
+              </div>
+            </form>
+          </div>
+        ) : null}
 
         {/* Reject / Cancel Confirmation Modal */}
         {confirmTarget ? (

@@ -839,13 +839,44 @@ export async function handleCouponsMutation(
     return { status: 200, body: { coupons: data ?? [] } };
   }
 
-  if (req.method !== 'POST' && req.method !== 'PATCH') {
+  if (req.method !== 'POST' && req.method !== 'PATCH' && req.method !== 'DELETE') {
     return errRes('METHOD_NOT_ALLOWED', 'Unsupported HTTP method.', 405);
   }
 
   const dbOrErr = ensureServiceDb(auth);
   if ('status' in dbOrErr) return dbOrErr;
   const db = dbOrErr;
+
+  if (req.method === 'DELETE') {
+    const url = new URL(req.url);
+    const id = url.searchParams.get('id') ?? '';
+    if (!UUID_REGEX.test(id)) return errRes('INVALID_ID', 'Valid coupon UUID is required.');
+
+    const { data: existing, error: findErr } = await db
+      .from('coupons')
+      .select('id, current_uses')
+      .eq('id', id)
+      .maybeSingle();
+    if (findErr) {
+      console.error('Coupon lookup failed on delete:', findErr);
+      return errRes('COUPON_LOOKUP_FAILED', 'Unable to verify coupon.', 500);
+    }
+    if (!existing) return errRes('COUPON_NOT_FOUND', 'Coupon not found.', 404);
+    if (Number(existing.current_uses ?? 0) > 0) {
+      return errRes(
+        'COUPON_IN_USE',
+        'Cannot delete a coupon that has already been redeemed. Disable it instead.',
+        409,
+      );
+    }
+
+    const { error } = await db.from('coupons').delete().eq('id', id);
+    if (error) {
+      console.error('Coupon delete failed:', error);
+      return errRes('COUPON_DELETE_FAILED', 'Unable to delete coupon.', 500);
+    }
+    return { status: 200, body: { deleted: true, id } };
+  }
 
   const parsedJson = await parseJsonObject(req);
   if (!parsedJson.ok) return parsedJson.res;

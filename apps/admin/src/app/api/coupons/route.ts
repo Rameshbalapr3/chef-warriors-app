@@ -17,3 +17,8 @@ export async function PATCH(req: Request) {
   const res = await handleCouponsMutation(req, { requireAdmin: requireAdminUser });
   return NextResponse.json(res.body, { status: res.status });
 }
+
+export async function DELETE(req: Request) {
+  const res = await handleCouponsMutation(req, { requireAdmin: requireAdminUser });
+  return NextResponse.json(res.body, { status: res.status });
+}

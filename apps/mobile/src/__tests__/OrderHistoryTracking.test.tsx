@@ -301,7 +301,7 @@ describe('Customer Order History, Details & Live Tracking', () => {
     const view = await render(wrapScreen(<OrderDetailScreen />));
     await waitFor(() => expect(view.getByText('CW-20261226-ACT001')).toBeTruthy());
 
-    expect(view.getByText('Order ID: order-active-1')).toBeTruthy();
+    expect(view.queryByText('Order ID: order-active-1')).toBeNull();
     expect(view.getByText('2 × Herb Grilled Paneer Bowl')).toBeTruthy();
     expect(view.getByText('Variant: Regular')).toBeTruthy();
     expect(view.getByText('Add-ons: Garlic Dip')).toBeTruthy();

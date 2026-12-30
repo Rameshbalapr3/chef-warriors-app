@@ -4,7 +4,12 @@ import {
   isStaffRole,
   validateStatusTransition,
 } from '../../../../supabase/functions/_shared/orderWorkflow.ts';
-import type { AdminOrder, DashboardStats, OrderStatus } from '@/types/admin';
+import type {
+  AdminOrder,
+  DashboardRevenueSummary,
+  DashboardStats,
+  OrderStatus,
+} from '@/types/admin';
 
 export {
   WORKFLOW_STATUS_LABELS,
@@ -146,5 +151,70 @@ export function computeDashboardStats(
     deliveredOrders,
     cancelledOrders,
     totalCodOrders,
+  };
+}
+
+const EXCLUDED_REVENUE_STATUSES = new Set<OrderStatus>([
+  'cancelled',
+  'rejected',
+  'payment_failed',
+  'refunded',
+]);
+
+export function computeDashboardRevenueSummary(
+  orders: Pick<
+    AdminOrder,
+    'status' | 'payment_method' | 'payment_status' | 'total_paise' | 'placed_at' | 'created_at' | 'order_items'
+  >[],
+  range: 'today' | '7d' | 'all' = 'all',
+  now = new Date(),
+): DashboardRevenueSummary {
+  const sevenDaysAgoMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+  let grossSalesPaise = 0;
+  let codPendingPaise = 0;
+  let codCollectedPaise = 0;
+  let onlinePaidPaise = 0;
+  const itemCounts = new Map<string, { name: string; quantity: number; revenuePaise: number }>();
+
+  for (const order of orders) {
+    const ts = order.placed_at || order.created_at;
+    if (range === 'today' && !isSameLocalCalendarDay(ts, now)) continue;
+    if (range === '7d' && new Date(ts).getTime() < sevenDaysAgoMs) continue;
+    if (EXCLUDED_REVENUE_STATUSES.has(order.status)) continue;
+
+    grossSalesPaise += order.total_paise;
+    if (order.payment_method === 'cod') {
+      if (order.payment_status === 'cod_collected') {
+        codCollectedPaise += order.total_paise;
+      } else if (order.payment_status === 'cod_pending') {
+        codPendingPaise += order.total_paise;
+      }
+    } else if (order.payment_method === 'razorpay' && order.payment_status === 'captured') {
+      onlinePaidPaise += order.total_paise;
+    }
+
+    for (const item of order.order_items ?? []) {
+      const key = item.product_name.trim().toLowerCase();
+      const existing = itemCounts.get(key) ?? {
+        name: item.product_name,
+        quantity: 0,
+        revenuePaise: 0,
+      };
+      existing.quantity += item.quantity;
+      existing.revenuePaise += item.line_total_paise;
+      itemCounts.set(key, existing);
+    }
+  }
+
+  const topItems = Array.from(itemCounts.values())
+    .sort((a, b) => b.quantity - a.quantity || b.revenuePaise - a.revenuePaise)
+    .slice(0, 5);
+
+  return {
+    grossSalesPaise,
+    codPendingPaise,
+    codCollectedPaise,
+    onlinePaidPaise,
+    topItems,
   };
 }

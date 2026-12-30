@@ -129,6 +129,26 @@ export interface DashboardStats {
   totalCodOrders: number;
 }
 
+export interface DashboardRevenueSummary {
+  grossSalesPaise: number;
+  codPendingPaise: number;
+  codCollectedPaise: number;
+  onlinePaidPaise: number;
+  topItems: Array<{ name: string; quantity: number; revenuePaise: number }>;
+}
+
+export interface CustomerDirectoryEntry {
+  id: string;
+  full_name: string;
+  phone: string | null;
+  email: string | null;
+  created_at: string;
+  order_count: number;
+  total_spent_paise: number;
+  last_order_at: string | null;
+  orders: AdminOrder[];
+}
+
 export interface DeliveryStaffMember {
   user_id: string;
   full_name: string;
