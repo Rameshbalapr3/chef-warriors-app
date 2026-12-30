@@ -46,11 +46,25 @@ jest.mock('react-native-maps', () => {
     React.createElement(View, null, children);
   const MockMarker = ({ children }: { children?: React.ReactNode }) =>
     React.createElement(View, null, children);
+  const MockPolyline = () => null;
   return {
     __esModule: true,
     default: MockMapView,
     Marker: MockMarker,
+    Polyline: MockPolyline,
     PROVIDER_GOOGLE: 'google',
+  };
+});
+
+jest.mock('react-native-webview', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  const MockWebView = ({ children }: { children?: React.ReactNode }) =>
+    React.createElement(View, null, children);
+  return {
+    __esModule: true,
+    WebView: MockWebView,
+    default: MockWebView,
   };
 });
 

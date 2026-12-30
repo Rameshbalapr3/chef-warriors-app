@@ -8,6 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import OrdersScreen from '@/app/(tabs)/orders';
 import OrderDetailScreen from '@/app/order/[id]';
 import TrackingScreen from '@/app/tracking/[id]';
+import { buildLeafletTrackingHtml } from '@/features/tracking/leafletMapHtml';
 import { supabase } from '@/lib/supabase';
 import * as orderService from '@/services/orderService';
 import type { Order, OrderStatusHistory } from '@/types/database';
@@ -434,5 +435,99 @@ describe('Customer Order History, Details & Live Tracking', () => {
     expect(firstTopic).toMatch(/^customer-orders-user-1-\d+$/);
     expect(secondTopic).toMatch(/^customer-orders-user-1-\d+$/);
     expect(secondTopic).not.toBe(firstTopic);
+  });
+
+  it('uses keyless pastel Leaflet OSM map tiles with OSRM routing and contextual GPS wait messages', async () => {
+    const html = buildLeafletTrackingHtml({
+      restaurantCoords: { latitude: 19.076, longitude: 72.8777, title: 'Chef Warriors' },
+      destinationCoords: {
+        latitude: 19.082,
+        longitude: 72.89,
+        title: 'Home',
+        subtitle: '<script>alert(1)</script> Kurla West',
+      },
+      driverLocation: null,
+      driverLabel: 'Arjun',
+    });
+
+    expect(html).toContain('https://tile.openstreetmap.org/{z}/{x}/{y}.png');
+    expect(html).toContain('https://router.project-osrm.org/route/v1/driving/');
+    expect(html).toContain('CW_MAP_RECENTER');
+    expect(html).toContain('cwRiderPulse');
+    expect(html).not.toContain('cartocdn.com');
+    expect(html).not.toContain('<script>alert(1)</script>');
+
+    (useLocalSearchParams as jest.Mock).mockReturnValue({ id: 'order-ofd-wait' });
+    jest.spyOn(orderService, 'fetchOrderDetail').mockResolvedValueOnce({
+      order: {
+        ...activeOrder,
+        id: 'order-ofd-wait',
+        status: 'out_for_delivery',
+        address_snapshot: {
+          ...activeOrder.address_snapshot,
+          latitude: 19.082,
+          longitude: 72.89,
+        },
+      },
+      history: sampleHistory,
+      latestDriverLocation: null,
+      deliveryAssignment: {
+        id: 'assign-1',
+        order_id: 'order-ofd-wait',
+        driver_id: 'drv-1',
+        assigned_by: 'admin-1',
+        driver_name_snapshot: 'Arjun Naik',
+        status: 'out_for_delivery',
+        assigned_at: '2026-12-26T10:10:00.000Z',
+        accepted_at: null,
+        rejected_at: null,
+        reached_restaurant_at: null,
+        picked_up_at: null,
+        out_for_delivery_at: '2026-12-26T10:14:00.000Z',
+        reached_customer_at: null,
+        delivered_at: null,
+        failed_at: null,
+        cancelled_at: null,
+        rejection_reason: null,
+        failure_reason: null,
+        cancellation_reason: null,
+        attempt_count: 1,
+        estimated_distance_km: null,
+        estimated_eta_minutes: null,
+        otp_required: true,
+        otp_expires_at: null,
+        otp_verified_at: null,
+        delivery_proof_note: null,
+        notes: null,
+        created_at: '2026-12-26T10:10:00.000Z',
+        updated_at: '2026-12-26T10:14:00.000Z',
+      },
+    });
+
+    const ofdView = await render(wrapScreen(<TrackingScreen />));
+    await waitFor(() => expect(ofdView.getByText('Your order is on the way')).toBeTruthy());
+    expect(ofdView.getByText('Arjun Naik')).toBeTruthy();
+    expect(ofdView.getByText('Waiting for delivery partner GPS signal...')).toBeTruthy();
+    expect(ofdView.getByText('Keep ₹528.36 ready (Cash on Delivery)')).toBeTruthy();
+    expect(ofdView.getByText('Instructions: “Ring bell”')).toBeTruthy();
+
+    await fireEvent.press(ofdView.getByLabelText('Toggle ordered items'));
+    expect(ofdView.getByText('2 × Herb Grilled Paneer Bowl (Regular)')).toBeTruthy();
+
+    await fireEvent.press(ofdView.getByLabelText('Need Help with This Order?'));
+    expect(router.push).toHaveBeenCalledWith('/support');
+    await ofdView.unmount();
+
+    (useLocalSearchParams as jest.Mock).mockReturnValue({ id: 'order-past-1' });
+    jest.spyOn(orderService, 'fetchOrderDetail').mockResolvedValueOnce({
+      order: pastOrder,
+      history: sampleHistory,
+      latestDriverLocation: null,
+    });
+
+    const deliveredView = await render(wrapScreen(<TrackingScreen />));
+    await waitFor(() => expect(deliveredView.getByText('Your order has been delivered')).toBeTruthy());
+    expect(deliveredView.getByText('Delivered in 60 min')).toBeTruthy();
+    await deliveredView.unmount();
   });
 });
