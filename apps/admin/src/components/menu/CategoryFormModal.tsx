@@ -4,6 +4,7 @@
 import { Upload, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 
+import { SettingToggle } from '@/components/settings/SettingsFormPrimitives';
 import { validateMenuImageFile } from '@/lib/catalogValidation';
 import {
   createAdminCategory,
@@ -221,14 +222,13 @@ export function CategoryFormModal({
             />
           </label>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, alignSelf: 'end', paddingBottom: 10 }}>
-            <input
-              type="checkbox"
+          <div style={{ alignSelf: 'end' }}>
+            <SettingToggle
+              label="Active in customer menu"
               checked={isActive}
-              onChange={(e) => setIsActive(e.target.checked)}
+              onChange={setIsActive}
             />
-            Active in customer menu
-          </label>
+          </div>
         </div>
 
         <div className="modal-actions">

@@ -220,6 +220,12 @@ describe('Admin Portal Authentication, Dashboard & Orders Management', () => {
     expect(screen.getByText('New Orders')).toBeInTheDocument();
     expect(screen.getByText('Total COD Orders')).toBeInTheDocument();
     expect(screen.getByText('CW-20261226-ADM01')).toBeInTheDocument();
+    expect(screen.getByText(/3 new orders • 1 ready for pickup/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Accept Orders/i })).toHaveAttribute('href', '/orders');
+    expect(screen.getByRole('link', { name: /Assign Rider/i })).toHaveAttribute(
+      'href',
+      '/deliveries',
+    );
   });
 
   it('displays incoming orders in real time, supports accept/reject confirmation & kitchen updates, and isolates customer history', async () => {
@@ -267,11 +273,18 @@ describe('Admin Portal Authentication, Dashboard & Orders Management', () => {
     expect(screen.getByText(/Garlic Dip/)).toBeInTheDocument();
     expect(screen.getByText(/Cash on Delivery • COD Pending/)).toBeInTheDocument();
 
-    // Reject requires explicit confirmation modal + reason
+    // Reject requires explicit confirmation modal + reason (and supports preset chips)
     fireEvent.click(screen.getByRole('button', { name: 'Reject Order' }));
     expect(screen.getByRole('dialog', { name: 'Confirm Order Action' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Item out of stock' }));
+    expect(screen.getByLabelText(/Reason \(Required\)/i)).toHaveValue('Item out of stock');
     fireEvent.click(screen.getByRole('button', { name: 'Keep Order' }));
     expect(updateSpy).not.toHaveBeenCalled();
+
+    // Sound toggle & Call customer link
+    expect(screen.getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+919876543210');
+    fireEvent.click(screen.getByRole('button', { name: 'Sound On' }));
+    expect(screen.getByRole('button', { name: 'Muted' })).toBeInTheDocument();
 
     // Accept Order updates UI through secure server-side API
     fireEvent.click(screen.getByRole('button', { name: 'Accept Order' }));

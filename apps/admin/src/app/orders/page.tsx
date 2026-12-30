@@ -1,7 +1,19 @@
 'use client';
 
-import { RefreshCw, Search, X } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Bell,
+  ExternalLink,
+  Phone,
+  Printer,
+  RefreshCw,
+  Search,
+  Truck,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import Link from 'next/link';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AdminGuard } from '@/components/AdminGuard';
 import { AdminShell } from '@/components/AdminShell';
@@ -30,6 +42,127 @@ import type { AdminOrder, OrderStatus, OrderStatusHistoryEntry } from '@/types/a
 
 let ordersChannelSeq = 0;
 
+const QUICK_STATUS_PILLS: Array<{ value: 'all' | OrderStatus; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'placed', label: 'New' },
+  { value: 'accepted', label: 'Accepted' },
+  { value: 'preparing', label: 'Preparing' },
+  { value: 'ready_for_pickup', label: 'Ready' },
+  { value: 'out_for_delivery', label: 'Out for Delivery' },
+  { value: 'delivered', label: 'Delivered' },
+];
+
+const REASON_PRESETS = [
+  'Item out of stock',
+  'Kitchen too busy',
+  'Customer requested',
+  'Outside delivery area',
+];
+
+function formatElapsedShort(isoTimestamp: string): string {
+  const diffMs = Date.now() - new Date(isoTimestamp).getTime();
+  if (!Number.isFinite(diffMs) || diffMs < 0) return 'Just now';
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ${mins % 60}m ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+function playNewOrderChime(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.26);
+  } catch {
+    // Ignore audio errors in restricted browsers or headless environments
+  }
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function printOrderTicket(order: AdminOrder): void {
+  const win = window.open('', '_blank', 'width=380,height=640');
+  if (!win) return;
+
+  const itemsHtml = (order.order_items ?? [])
+    .map((item) => {
+      const variant = item.variant_name ? ` (${escapeHtml(item.variant_name)})` : '';
+      const addons =
+        item.addons_snapshot?.length > 0
+          ? `<div class="sub">+ ${escapeHtml(item.addons_snapshot.map((a) => a.name).join(', '))}</div>`
+          : '';
+      const note = item.special_instructions
+        ? `<div class="sub">Note: ${escapeHtml(item.special_instructions)}</div>`
+        : '';
+      return `<tr>
+        <td>${item.quantity}x ${escapeHtml(item.product_name)}${variant}${addons}${note}</td>
+        <td class="r">${escapeHtml(formatPaise(item.line_total_paise, order.currency))}</td>
+      </tr>`;
+    })
+    .join('');
+
+  win.document.write(`<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(order.order_number)}</title>
+<style>
+  body { font-family: monospace; font-size: 12px; width: 300px; margin: 12px auto; color: #111; }
+  h2 { margin: 0 0 4px; font-size: 16px; }
+  .muted { color: #555; font-size: 11px; }
+  .sub { color: #444; font-size: 11px; padding-left: 10px; }
+  hr { border: none; border-top: 1px dashed #888; margin: 8px 0; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 3px 0; vertical-align: top; }
+  .r { text-align: right; white-space: nowrap; }
+  .tot { font-weight: bold; font-size: 14px; }
+</style>
+</head>
+<body>
+  <h2>${escapeHtml(order.order_number)}</h2>
+  <div class="muted">${escapeHtml(new Date(order.placed_at).toLocaleString())}</div>
+  <div><strong>${escapeHtml(order.customer_name)}</strong> (${escapeHtml(order.customer_phone)})</div>
+  <div class="muted">${escapeHtml(order.address_snapshot.address_line)}</div>
+  ${order.notes ? `<div>Note: ${escapeHtml(order.notes)}</div>` : ''}
+  <hr />
+  <table>${itemsHtml}</table>
+  <hr />
+  <table>
+    <tr><td>Subtotal</td><td class="r">${escapeHtml(formatPaise(order.subtotal_paise, order.currency))}</td></tr>
+    ${order.discount_paise > 0 ? `<tr><td>Discount</td><td class="r">-${escapeHtml(formatPaise(order.discount_paise, order.currency))}</td></tr>` : ''}
+    <tr><td>Delivery</td><td class="r">${escapeHtml(formatPaise(order.delivery_fee_paise, order.currency))}</td></tr>
+    <tr><td>Packaging</td><td class="r">${escapeHtml(formatPaise(order.packaging_fee_paise, order.currency))}</td></tr>
+    <tr><td>Tax</td><td class="r">${escapeHtml(formatPaise(order.tax_paise, order.currency))}</td></tr>
+    <tr class="tot"><td>Total (${escapeHtml(PAYMENT_METHOD_TEXT[order.payment_method])})</td><td class="r">${escapeHtml(formatPaise(order.total_paise, order.currency))}</td></tr>
+  </table>
+</body>
+</html>`);
+  win.document.close();
+  win.focus();
+  win.print();
+}
+
 export default function OrdersManagementPage() {
   const { staffProfile } = useAdminAuth();
 
@@ -39,11 +172,14 @@ export default function OrdersManagementPage() {
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+
+  const seenPlacedIdsRef = useRef<Set<string> | null>(null);
 
   // Confirmation modal for Reject / Cancel
   const [confirmTarget, setConfirmTarget] = useState<{
@@ -81,6 +217,18 @@ export default function OrdersManagementPage() {
           offset: nextOffset,
           limit: ADMIN_ORDERS_PAGE_SIZE,
         });
+        const placedIds = res.orders.filter((o) => o.status === 'placed').map((o) => o.id);
+        if (seenPlacedIdsRef.current === null) {
+          seenPlacedIdsRef.current = new Set(placedIds);
+        } else if (reset) {
+          const hasNewPlaced = placedIds.some((id) => !seenPlacedIdsRef.current!.has(id));
+          for (const id of placedIds) {
+            seenPlacedIdsRef.current.add(id);
+          }
+          if (hasNewPlaced && soundEnabled) {
+            playNewOrderChime();
+          }
+        }
         setOrders((prev) => (reset ? res.orders : [...prev, ...res.orders]));
         setHasMore(res.hasMore);
       } catch (err) {
@@ -90,7 +238,7 @@ export default function OrdersManagementPage() {
         setLoadingMore(false);
       }
     },
-    [dateFilter, debouncedSearchQuery, orders.length, statusFilter],
+    [dateFilter, debouncedSearchQuery, orders.length, soundEnabled, statusFilter],
   );
 
   useEffect(() => {
@@ -126,6 +274,11 @@ export default function OrdersManagementPage() {
       void supabase.removeChannel(channel);
     };
   }, [loadOrders, staffProfile]);
+
+  const placedCountInView = useMemo(
+    () => orders.filter((o) => o.status === 'placed').length,
+    [orders],
+  );
 
   const executeStatusChange = async (
     order: AdminOrder,
@@ -201,11 +354,17 @@ export default function OrdersManagementPage() {
         <div className="page-header">
           <div>
             <h1 className="page-title">Orders Management</h1>
-            <p className="page-subtitle">
-              Real-time kitchen ticket queue, status workflow, and customer order details.
-            </p>
+            <p className="page-subtitle">Live kitchen queue and order actions.</p>
           </div>
           <div className="page-header-actions">
+            <button
+              type="button"
+              className="btn btn-outline"
+              aria-pressed={soundEnabled}
+              onClick={() => setSoundEnabled((prev) => !prev)}>
+              {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+              <span>{soundEnabled ? 'Sound On' : 'Muted'}</span>
+            </button>
             <button
               type="button"
               className="btn btn-outline"
@@ -217,6 +376,49 @@ export default function OrdersManagementPage() {
               <span>Refresh Queue</span>
             </button>
           </div>
+        </div>
+
+        {/* New Order Attention Strip */}
+        {placedCountInView > 0 && statusFilter !== 'placed' ? (
+          <div
+            className="card"
+            style={{
+              background: 'var(--primary-soft)',
+              borderColor: '#f3c8b2',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+              padding: '10px 14px',
+            }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Bell size={16} color="var(--primary)" />
+              <strong style={{ fontSize: 13 }}>
+                {placedCountInView} new {placedCountInView === 1 ? 'order' : 'orders'} waiting
+              </strong>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ minHeight: 30, padding: '4px 12px', fontSize: 12 }}
+              onClick={() => setStatusFilter('placed')}>
+              View New Orders
+            </button>
+          </div>
+        ) : null}
+
+        {/* Quick Status Pills */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {QUICK_STATUS_PILLS.map((pill) => (
+            <button
+              key={pill.value}
+              type="button"
+              className={`settings-tab-pill ${statusFilter === pill.value ? 'active' : ''}`}
+              onClick={() => setStatusFilter(pill.value)}>
+              {pill.label}
+            </button>
+          ))}
         </div>
 
         {/* Search & Filters */}
@@ -236,7 +438,7 @@ export default function OrdersManagementPage() {
               type="search"
               className="input"
               style={{ width: '100%', paddingLeft: 32 }}
-              placeholder="Search order number or customer..."
+              placeholder="Search order # or customer..."
               aria-label="Search orders"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -294,7 +496,7 @@ export default function OrdersManagementPage() {
           <div className="card" style={{ textAlign: 'center', padding: 32 }}>
             <h3 style={{ margin: '0 0 6px' }}>No matching orders</h3>
             <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)' }}>
-              Adjust your filters or wait for new customer orders to arrive.
+              Adjust filters or wait for new orders.
             </p>
           </div>
         ) : (
@@ -305,6 +507,11 @@ export default function OrdersManagementPage() {
                   ? getAllowedNextStatuses(order.status, staffProfile.role)
                   : [];
               const isBusy = updatingOrderId === order.id;
+              const isActiveKitchen =
+                order.status === 'placed' ||
+                order.status === 'accepted' ||
+                order.status === 'preparing' ||
+                order.status === 'ready_for_pickup';
 
               const addressParts = [
                 order.address_snapshot.address_line?.replace(/\n+/g, ', '),
@@ -316,15 +523,32 @@ export default function OrdersManagementPage() {
                 .map((p) => (typeof p === 'string' ? p.trim() : ''))
                 .filter(Boolean);
 
+              const addrLat = order.address_snapshot.latitude;
+              const addrLng = order.address_snapshot.longitude;
+              const hasAddressCoords =
+                addrLat != null &&
+                addrLng != null &&
+                Number.isFinite(addrLat) &&
+                Number.isFinite(addrLng);
+
+              const showRiderShortcut =
+                staffProfile?.role === 'admin' &&
+                (order.status === 'ready_for_pickup' || order.status === 'out_for_delivery');
+
               return (
                 <article key={order.id} className="card order-card">
                   <div className="order-card-head">
                     <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <strong style={{ fontSize: 16 }}>{order.order_number}</strong>
                         <span className={`badge badge-${STATUS_TONE[order.status]}`}>
                           {WORKFLOW_STATUS_LABELS[order.status]}
                         </span>
+                        {isActiveKitchen ? (
+                          <span className="badge badge-warning">
+                            {formatElapsedShort(order.placed_at)}
+                          </span>
+                        ) : null}
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>
                         Placed {new Date(order.placed_at).toLocaleString()}
@@ -352,10 +576,28 @@ export default function OrdersManagementPage() {
                       </div>
                       <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
                         {addressParts.join(', ')}
+                        {hasAddressCoords ? (
+                          <a
+                            href={`https://www.google.com/maps?q=${addrLat},${addrLng}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{
+                              marginLeft: 8,
+                              color: 'var(--primary)',
+                              fontWeight: 700,
+                              fontSize: 12,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3,
+                            }}>
+                            <ExternalLink size={11} />
+                            Map
+                          </a>
+                        ) : null}
                       </div>
                       {order.notes ? (
                         <div style={{ fontSize: 12, color: 'var(--primary)', marginTop: 4 }}>
-                          Order note: &ldquo;{order.notes}&rdquo;
+                          Note: &ldquo;{order.notes}&rdquo;
                         </div>
                       ) : null}
                     </div>
@@ -408,13 +650,36 @@ export default function OrdersManagementPage() {
                       })}
                     </div>
 
-                    <button
-                      type="button"
-                      className="btn btn-outline"
-                      disabled={loadingDetail}
-                      onClick={() => void handleOpenDetail(order.id)}>
-                      Full Details &amp; Customer History
-                    </button>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {showRiderShortcut ? (
+                        <Link href="/deliveries" className="btn btn-outline">
+                          <Truck size={14} />
+                          <span>Rider</span>
+                        </Link>
+                      ) : null}
+                      {order.customer_phone ? (
+                        <a href={`tel:${order.customer_phone}`} className="btn btn-outline">
+                          <Phone size={14} />
+                          <span>Call</span>
+                        </a>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        aria-label={`Print ${order.order_number}`}
+                        onClick={() => printOrderTicket(order)}>
+                        <Printer size={14} />
+                        <span>Print</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        aria-label="Full Details & Customer History"
+                        disabled={loadingDetail}
+                        onClick={() => void handleOpenDetail(order.id)}>
+                        Details &amp; Bill
+                      </button>
+                    </div>
                   </div>
                 </article>
               );
@@ -456,20 +721,29 @@ export default function OrdersManagementPage() {
                 </button>
               </div>
 
-              <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)' }}>
-                This action notifies the customer and updates the order status immediately.
-              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {REASON_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="btn btn-outline"
+                    style={{ minHeight: 28, padding: '3px 10px', fontSize: 12 }}
+                    onClick={() => setConfirmReason(preset)}>
+                    {preset}
+                  </button>
+                ))}
+              </div>
 
               <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, fontWeight: 600 }}>
                 {confirmTarget.nextStatus === 'rejected'
-                  ? 'Rejection Reason (Required)'
-                  : 'Cancellation Reason (Optional)'}
+                  ? 'Reason (Required)'
+                  : 'Reason (Optional)'}
                 <textarea
                   className="textarea"
                   rows={3}
                   value={confirmReason}
                   onChange={(e) => setConfirmReason(e.target.value)}
-                  placeholder="e.g. Dish out of stock for evening service"
+                  placeholder="e.g. Dish out of stock"
                 />
               </label>
 
@@ -494,25 +768,34 @@ export default function OrdersManagementPage() {
         {detailOrder ? (
           <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Order & Customer History">
             <div className="modal-panel">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: 19 }}>{detailOrder.order.order_number}</h2>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Customer: {detailOrder.order.customer_name} ({detailOrder.order.customer_phone})
+                    {detailOrder.order.customer_name} ({detailOrder.order.customer_phone})
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  aria-label="Close order details"
-                  onClick={() => setDetailOrder(null)}>
-                  <X size={16} />
-                </button>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => printOrderTicket(detailOrder.order)}>
+                    <Printer size={14} />
+                    <span>Print Bill</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    aria-label="Close order details"
+                    onClick={() => setDetailOrder(null)}>
+                    <X size={16} />
+                  </button>
+                </div>
               </div>
 
               <div className="card" style={{ background: 'var(--surface-muted)' }}>
                 <div style={{ fontWeight: 700, marginBottom: 6, fontSize: 13 }}>
-                  Receipt &amp; Payment Status
+                  Bill Summary
                 </div>
                 <div style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <div>
@@ -532,7 +815,7 @@ export default function OrdersManagementPage() {
               </div>
 
               <div>
-                <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Status Audit History</h3>
+                <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Status History</h3>
                 {detailOrder.history.map((h) => (
                   <div
                     key={h.id}
@@ -542,8 +825,7 @@ export default function OrdersManagementPage() {
                       borderBottom: '1px solid var(--border)',
                     }}>
                     <strong>{WORKFLOW_STATUS_LABELS[h.new_status] ?? h.new_status}</strong> •{' '}
-                    {new Date(h.created_at).toLocaleString()} ({h.actor_role}
-                    {h.actor_id ? ` ${h.actor_id.slice(0, 8)}` : ''})
+                    {new Date(h.created_at).toLocaleString()}
                     {h.note ? (
                       <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{h.note}</div>
                     ) : null}

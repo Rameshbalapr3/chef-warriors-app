@@ -5,6 +5,11 @@ import { Upload, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 
 import {
+  AdornedInput,
+  SettingToggle,
+  SettingsField,
+} from '@/components/settings/SettingsFormPrimitives';
+import {
   formatPaiseForInput,
   parseRupeesToPaise,
   validateMenuImageFile,
@@ -19,6 +24,7 @@ import type { AdminCategory, AdminProduct } from '@/types/catalog';
 
 interface ProductFormModalProps {
   product: AdminProduct | null;
+  cloneFrom?: AdminProduct | null;
   categories: AdminCategory[];
   onClose: () => void;
   onSaved: (product: AdminProduct) => void;
@@ -26,34 +32,38 @@ interface ProductFormModalProps {
 
 export function ProductFormModal({
   product,
+  cloneFrom,
   categories,
   onClose,
   onSaved,
 }: ProductFormModalProps) {
-  const [name, setName] = useState(product?.name ?? '');
-  const [description, setDescription] = useState(product?.description ?? '');
+  const source = product ?? cloneFrom ?? null;
+  const [name, setName] = useState(
+    product ? product.name : cloneFrom ? `${cloneFrom.name} Copy` : '',
+  );
+  const [description, setDescription] = useState(source?.description ?? '');
   const [categoryId, setCategoryId] = useState(
-    product?.category_id ?? categories[0]?.id ?? '',
+    source?.category_id ?? categories[0]?.id ?? '',
   );
   const [priceInr, setPriceInr] = useState(
-    product ? formatPaiseForInput(product.price_paise) : '',
+    source ? formatPaiseForInput(source.price_paise) : '',
   );
   const [offerPriceInr, setOfferPriceInr] = useState(
-    product?.offer_price_paise != null ? formatPaiseForInput(product.offer_price_paise) : '',
+    source?.offer_price_paise != null ? formatPaiseForInput(source.offer_price_paise) : '',
   );
-  const [dietaryLabel, setDietaryLabel] = useState<string>(product?.dietary_label ?? '');
+  const [dietaryLabel, setDietaryLabel] = useState<string>(source?.dietary_label ?? '');
   const [prepTimeMinutes, setPrepTimeMinutes] = useState(
-    product?.prep_time_minutes != null ? String(product.prep_time_minutes) : '',
+    source?.prep_time_minutes != null ? String(source.prep_time_minutes) : '',
   );
-  const [isFeatured, setIsFeatured] = useState(product?.is_featured ?? false);
-  const [isAvailable, setIsAvailable] = useState(product?.is_available ?? true);
-  const [isActive, setIsActive] = useState(product?.is_active ?? true);
+  const [isFeatured, setIsFeatured] = useState(source?.is_featured ?? false);
+  const [isAvailable, setIsAvailable] = useState(source?.is_available ?? true);
+  const [isActive, setIsActive] = useState(source?.is_active ?? true);
 
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(
-    product?.images?.[0] ?? null,
+    source?.images?.[0] ?? null,
   );
   const [pendingFile, setPendingFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(product?.images?.[0] ?? null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(source?.images?.[0] ?? null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,6 +74,18 @@ export function ProductFormModal({
       }
     };
   }, [previewUrl]);
+
+  const baseNum = Number(priceInr);
+  const offerNum = Number(offerPriceInr);
+  const discountPct =
+    offerPriceInr.trim().length > 0 &&
+    Number.isFinite(baseNum) &&
+    Number.isFinite(offerNum) &&
+    baseNum > 0 &&
+    offerNum > 0 &&
+    offerNum < baseNum
+      ? Math.round(((baseNum - offerNum) / baseNum) * 100)
+      : null;
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -157,13 +179,22 @@ export function ProductFormModal({
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={product ? 'Edit Product' : 'Add Product'}>
-      <form className="modal-panel" onSubmit={handleSubmit}>
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={product ? 'Edit Product' : 'Add Product'}>
+      <form className="modal-panel" onSubmit={handleSubmit} style={{ gap: 12 }}>
         <div className="modal-head">
-          <h2 style={{ margin: 0, fontSize: 19 }}>
-            {product ? `Edit Product • ${product.name}` : 'Add New Product'}
+          <h2 style={{ margin: 0, fontSize: 18 }}>
+            {product ? `Edit Product • ${product.name}` : cloneFrom ? 'Duplicate Product' : 'Add New Product'}
           </h2>
-          <button type="button" className="btn btn-outline" aria-label="Close product form" onClick={onClose} style={{ flexShrink: 0 }}>
+          <button
+            type="button"
+            className="btn btn-outline"
+            aria-label="Close product form"
+            onClick={onClose}
+            style={{ flexShrink: 0 }}>
             <X size={16} />
           </button>
         </div>
@@ -188,8 +219,8 @@ export function ProductFormModal({
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
           <div
             style={{
-              width: 96,
-              height: 96,
+              width: 84,
+              height: 84,
               borderRadius: 12,
               border: '1px solid var(--border)',
               background: 'var(--surface-muted)',
@@ -210,7 +241,7 @@ export function ProductFormModal({
               'No Image'
             )}
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <label className="btn btn-outline" style={{ cursor: 'pointer' }}>
               <Upload size={14} />
               <span>{previewUrl ? 'Replace Image' : 'Upload Image'}</span>
@@ -234,26 +265,21 @@ export function ProductFormModal({
                 Remove Image
               </button>
             ) : null}
-            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              JPEG, PNG, or WebP up to 5 MB.
-            </span>
           </div>
         </div>
 
         <div className="order-meta-grid">
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13, fontWeight: 600 }}>
-            Product Name
+          <SettingsField label="Product Name" required>
             <input
               type="text"
               className="input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Herb Grilled Paneer Bowl"
+              placeholder="e.g. Chicken Biryani"
             />
-          </label>
+          </SettingsField>
 
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13, fontWeight: 600 }}>
-            Category
+          <SettingsField label="Category" required>
             <select
               className="select"
               value={categoryId}
@@ -265,45 +291,42 @@ export function ProductFormModal({
                 </option>
               ))}
             </select>
-          </label>
+          </SettingsField>
         </div>
 
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13, fontWeight: 600 }}>
-          Description
+        <SettingsField label="Description">
           <textarea
             className="textarea"
             rows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Fresh ingredients and tasting notes..."
+            placeholder="Optional dish details..."
           />
-        </label>
+        </SettingsField>
 
         <div className="order-meta-grid">
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13, fontWeight: 600 }}>
-            Base Price (INR)
-            <input
+          <SettingsField label="Base Price (INR)" required>
+            <AdornedInput
+              prefix="₹"
               type="text"
-              className="input"
               value={priceInr}
               onChange={(e) => setPriceInr(e.target.value)}
               placeholder="249.00"
             />
-          </label>
+          </SettingsField>
 
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13, fontWeight: 600 }}>
-            Offer Price (Optional INR)
-            <input
+          <SettingsField label="Offer Price (Optional INR)">
+            <AdornedInput
+              prefix="₹"
+              suffix={discountPct ? `${discountPct}% OFF` : undefined}
               type="text"
-              className="input"
               value={offerPriceInr}
               onChange={(e) => setOfferPriceInr(e.target.value)}
               placeholder="199.00"
             />
-          </label>
+          </SettingsField>
 
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13, fontWeight: 600 }}>
-            Dietary Type
+          <SettingsField label="Dietary Type">
             <select
               className="select"
               value={dietaryLabel}
@@ -314,49 +337,37 @@ export function ProductFormModal({
               <option value="egg">Egg</option>
               <option value="vegan">Vegan</option>
             </select>
-          </label>
+          </SettingsField>
 
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13, fontWeight: 600 }}>
-            Prep Time (Minutes)
-            <input
+          <SettingsField label="Prep Time (Minutes)">
+            <AdornedInput
+              suffix="mins"
               type="number"
-              className="input"
               min={1}
               max={240}
               value={prepTimeMinutes}
               onChange={(e) => setPrepTimeMinutes(e.target.value)}
               placeholder="15"
             />
-          </label>
+          </SettingsField>
         </div>
 
-        <div className="checkbox-row">
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <input
-              type="checkbox"
-              checked={isAvailable}
-              onChange={(e) => setIsAvailable(e.target.checked)}
-            />
-            Available for ordering
-          </label>
-
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <input
-              type="checkbox"
-              checked={isFeatured}
-              onChange={(e) => setIsFeatured(e.target.checked)}
-            />
-            Featured on Home
-          </label>
-
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <input
-              type="checkbox"
-              checked={isActive}
-              onChange={(e) => setIsActive(e.target.checked)}
-            />
-            Active in catalog
-          </label>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <SettingToggle
+            label="Available for ordering"
+            checked={isAvailable}
+            onChange={setIsAvailable}
+          />
+          <SettingToggle
+            label="Featured on Home"
+            checked={isFeatured}
+            onChange={setIsFeatured}
+          />
+          <SettingToggle
+            label="Active in catalog"
+            checked={isActive}
+            onChange={setIsActive}
+          />
         </div>
 
         <div className="modal-actions">

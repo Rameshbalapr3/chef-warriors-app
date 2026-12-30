@@ -1,10 +1,15 @@
 'use client';
 
-import { Plus, RefreshCw, X } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import { Check, Copy, Plus, RefreshCw, Search, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AdminGuard } from '@/components/AdminGuard';
 import { AdminShell } from '@/components/AdminShell';
+import {
+  AdornedInput,
+  SettingToggle,
+  SettingsField,
+} from '@/components/settings/SettingsFormPrimitives';
 import { useAdminAuth } from '@/features/auth/AdminAuthContext';
 import { formatPaiseForInput, parseRupeesToPaise, type DiscountType } from '@/lib/catalogValidation';
 import { formatPaise } from '@/lib/money';
@@ -15,11 +20,107 @@ import {
 } from '@/services/catalogService';
 import type { AdminCoupon } from '@/types/catalog';
 
+type StatusFilter = 'all' | 'active' | 'disabled';
+
+const COUPON_PRESETS: Array<{
+  label: string;
+  code: string;
+  title: string;
+  discountType: DiscountType;
+  discountInput: string;
+  minOrderInr: string;
+  maxDiscountInr: string;
+}> = [
+  {
+    label: '10% Off (Min ₹199)',
+    code: 'SAVE10',
+    title: '10% Off on ₹199+',
+    discountType: 'percentage',
+    discountInput: '10',
+    minOrderInr: '199',
+    maxDiscountInr: '50',
+  },
+  {
+    label: 'Flat ₹50 Off',
+    code: 'FLAT50',
+    title: 'Flat ₹50 Off on ₹299+',
+    discountType: 'flat_paise',
+    discountInput: '50',
+    minOrderInr: '299',
+    maxDiscountInr: '',
+  },
+  {
+    label: '20% Welcome',
+    code: 'WELCOME20',
+    title: '20% Off Welcome Offer',
+    discountType: 'percentage',
+    discountInput: '20',
+    minOrderInr: '149',
+    maxDiscountInr: '100',
+  },
+];
+
+function CouponOfferPreview({
+  discountType,
+  discountInput,
+  minOrderInr,
+  maxDiscountInr,
+}: {
+  discountType: DiscountType;
+  discountInput: string;
+  minOrderInr: string;
+  maxDiscountInr: string;
+}) {
+  const minOrder = Number(minOrderInr);
+  const safeMin = Number.isFinite(minOrder) && minOrder >= 0 ? minOrder : 0;
+  const sampleOrder = Math.max(300, Math.ceil(safeMin));
+
+  const rawDiscount = Number(discountInput);
+  const validDiscount = Number.isFinite(rawDiscount) && rawDiscount > 0 ? rawDiscount : 0;
+  const rawCap = Number(maxDiscountInr);
+  const hasCap =
+    discountType === 'percentage' &&
+    maxDiscountInr.trim().length > 0 &&
+    Number.isFinite(rawCap) &&
+    rawCap > 0;
+
+  let discountRupees = 0;
+  if (validDiscount > 0) {
+    if (discountType === 'percentage') {
+      discountRupees = (sampleOrder * Math.min(validDiscount, 100)) / 100;
+      if (hasCap) {
+        discountRupees = Math.min(discountRupees, rawCap);
+      }
+    } else {
+      discountRupees = Math.min(validDiscount, sampleOrder);
+    }
+  }
+
+  const finalPayable = Math.max(0, sampleOrder - discountRupees);
+  if (validDiscount <= 0) return null;
+
+  return (
+    <div
+      className="settings-callout settings-callout-muted"
+      aria-label="Coupon Discount Preview"
+      style={{ padding: '8px 12px' }}>
+      ₹{sampleOrder} order: Customer saves{' '}
+      <strong style={{ color: 'var(--success)' }}>₹{discountRupees.toFixed(0)}</strong> and pays{' '}
+      <strong>₹{finalPayable.toFixed(0)}</strong>
+    </div>
+  );
+}
+
 export default function CouponsManagementPage() {
   const { staffProfile } = useAdminAuth();
   const [coupons, setCoupons] = useState<AdminCoupon[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
   const [editingCoupon, setEditingCoupon] = useState<AdminCoupon | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -53,6 +154,16 @@ export default function CouponsManagementPage() {
     void loadCoupons();
   }, [loadCoupons, staffProfile?.role]);
 
+  const filteredCoupons = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return coupons.filter((c) => {
+      if (statusFilter === 'active' && !c.is_active) return false;
+      if (statusFilter === 'disabled' && c.is_active) return false;
+      if (!q) return true;
+      return c.code.toLowerCase().includes(q) || c.title.toLowerCase().includes(q);
+    });
+  }, [coupons, searchQuery, statusFilter]);
+
   const openModal = (coupon: AdminCoupon | null) => {
     setFormError(null);
     setEditingCoupon(coupon);
@@ -82,6 +193,44 @@ export default function CouponsManagementPage() {
     setModalOpen(true);
   };
 
+  const applyPreset = (preset: (typeof COUPON_PRESETS)[number]) => {
+    setFormError(null);
+    setCode(preset.code);
+    setTitle(preset.title);
+    setDiscountType(preset.discountType);
+    setDiscountInput(preset.discountInput);
+    setMinOrderInr(preset.minOrderInr);
+    setMaxDiscountInr(preset.maxDiscountInr);
+  };
+
+  const handleCopyCode = async (coupon: AdminCoupon) => {
+    try {
+      await navigator.clipboard?.writeText(coupon.code);
+    } catch {
+      // Clipboard may be unavailable in non-HTTPS or test environments
+    }
+    setCopiedId(coupon.id);
+    setTimeout(() => {
+      setCopiedId((prev) => (prev === coupon.id ? null : prev));
+    }, 1500);
+  };
+
+  const handleToggleActive = async (coupon: AdminCoupon) => {
+    setError(null);
+    setTogglingId(coupon.id);
+    try {
+      const updated = await updateAdminCoupon({
+        id: coupon.id,
+        is_active: !coupon.is_active,
+      });
+      setCoupons((prev) => prev.map((c) => (c.id === coupon.id ? updated : c)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update coupon status.');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -103,7 +252,7 @@ export default function CouponsManagementPage() {
     }
 
     let maxDiscountPaise: number | null = null;
-    if (maxDiscountInr.trim().length > 0) {
+    if (discountType === 'percentage' && maxDiscountInr.trim().length > 0) {
       maxDiscountPaise = parseRupeesToPaise(maxDiscountInr);
       if (maxDiscountPaise === null || maxDiscountPaise <= 0) {
         setFormError('Enter a valid max discount cap in INR.');
@@ -146,9 +295,7 @@ export default function CouponsManagementPage() {
         <div className="page-header">
           <div>
             <h1 className="page-title">Coupons &amp; Offers</h1>
-            <p className="page-subtitle">
-              Create and manage promotional discount codes enforced securely at checkout.
-            </p>
+            <p className="page-subtitle">Manage promotional discount codes.</p>
           </div>
           <div className="page-header-actions">
             <button type="button" className="btn btn-outline" onClick={() => void loadCoupons()}>
@@ -163,8 +310,58 @@ export default function CouponsManagementPage() {
         </div>
 
         {error ? (
-          <div role="alert" className="card" style={{ color: 'var(--danger)' }}>
+          <div
+            role="alert"
+            className="card"
+            style={{
+              background: 'var(--danger-soft)',
+              borderColor: 'var(--danger)',
+              color: 'var(--danger)',
+              fontWeight: 600,
+            }}>
             {error}
+          </div>
+        ) : null}
+
+        {!loading && coupons.length > 0 ? (
+          <div className="filters-bar">
+            <div className="filter-search-wrap">
+              <Search
+                size={15}
+                style={{
+                  position: 'absolute',
+                  left: 12,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--text-muted)',
+                  pointerEvents: 'none',
+                }}
+              />
+              <input
+                type="search"
+                className="input"
+                aria-label="Search coupons"
+                placeholder="Search code or title..."
+                style={{ paddingLeft: 34 }}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(['all', 'active', 'disabled'] as const).map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  className={`settings-tab-pill ${statusFilter === status ? 'active' : ''}`}
+                  onClick={() => setStatusFilter(status)}>
+                  {status === 'all'
+                    ? `All (${coupons.length})`
+                    : status === 'active'
+                      ? `Active (${coupons.filter((c) => c.is_active).length})`
+                      : `Disabled (${coupons.filter((c) => !c.is_active).length})`}
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
 
@@ -172,65 +369,101 @@ export default function CouponsManagementPage() {
           <div className="card">Loading promo codes...</div>
         ) : coupons.length === 0 ? (
           <div className="card" style={{ textAlign: 'center', padding: 32 }}>
-            No coupons created yet. Click Create Coupon to launch an offer.
+            <p style={{ margin: '0 0 12px', color: 'var(--text-secondary)' }}>No coupons yet.</p>
+            <button type="button" className="btn btn-primary" onClick={() => openModal(null)}>
+              <Plus size={15} />
+              <span>Create Coupon</span>
+            </button>
+          </div>
+        ) : filteredCoupons.length === 0 ? (
+          <div className="card" style={{ textAlign: 'center', padding: 24, color: 'var(--text-secondary)' }}>
+            No coupons match your search.
           </div>
         ) : (
           <div className="orders-grid">
-            {coupons.map((coupon) => (
-              <article
-                key={coupon.id}
-                className="card catalog-card-row">
-                <div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <strong style={{ fontSize: 16 }}>{coupon.code}</strong>
-                    <span className={`badge ${coupon.is_active ? 'badge-success' : 'badge-danger'}`}>
-                      {coupon.is_active ? 'Active' : 'Disabled'}
-                    </span>
-                    {coupon.is_public ? <span className="badge badge-info">Public</span> : null}
+            {filteredCoupons.map((coupon) => {
+              const isExpired = new Date(coupon.valid_until).getTime() < Date.now();
+              const discountMain =
+                coupon.discount_type === 'percentage'
+                  ? `${coupon.discount_value}%`
+                  : formatPaise(coupon.discount_value);
+
+              return (
+                <article key={coupon.id} className="card coupon-card">
+                  <div className="coupon-card-main">
+                    <div
+                      className={`coupon-offer-pill ${!coupon.is_active || isExpired ? 'inactive' : ''}`}>
+                      <span className="coupon-offer-value">{discountMain}</span>
+                      <span className="coupon-offer-label">OFF</span>
+                    </div>
+
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <span className="coupon-code-badge">{coupon.code}</span>
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          aria-label={`Copy ${coupon.code}`}
+                          style={{ minHeight: 26, padding: '2px 8px', fontSize: 11 }}
+                          onClick={() => void handleCopyCode(coupon)}>
+                          {copiedId === coupon.id ? <Check size={12} /> : <Copy size={12} />}
+                          <span>{copiedId === coupon.id ? 'Copied' : 'Copy'}</span>
+                        </button>
+                        <span
+                          className={`badge ${!coupon.is_active
+                            ? 'badge-danger'
+                            : isExpired
+                              ? 'badge-warning'
+                              : 'badge-success'
+                            }`}>
+                          {!coupon.is_active ? 'Disabled' : isExpired ? 'Expired' : 'Active'}
+                        </span>
+                        {coupon.is_public ? <span className="badge badge-info">Public</span> : null}
+                      </div>
+
+                      <div style={{ fontSize: 13, color: 'var(--text)', fontWeight: 600, marginTop: 4 }}>
+                        {coupon.title} • Min {formatPaise(coupon.min_order_paise)}
+                        {coupon.max_discount_paise
+                          ? ` • Cap ${formatPaise(coupon.max_discount_paise)}`
+                          : ''}
+                      </div>
+
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                        {new Date(coupon.valid_from).toLocaleDateString()} –{' '}
+                        {new Date(coupon.valid_until).toLocaleDateString()} • Used{' '}
+                        {coupon.current_uses}
+                        {coupon.max_total_uses ? ` / ${coupon.max_total_uses}` : ''}
+                      </div>
+                    </div>
                   </div>
-                  <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
-                    {coupon.title} •{' '}
-                    {coupon.discount_type === 'percentage'
-                      ? `${coupon.discount_value}% OFF`
-                      : `${formatPaise(coupon.discount_value)} OFF`}
-                    {coupon.max_discount_paise
-                      ? ` (Up to ${formatPaise(coupon.max_discount_paise)})`
-                      : ''}
-                    {` • Min order ${formatPaise(coupon.min_order_paise)}`}
+
+                  <div className="catalog-card-actions">
+                    <button type="button" className="btn btn-outline" onClick={() => openModal(coupon)}>
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={togglingId === coupon.id}
+                      onClick={() => void handleToggleActive(coupon)}>
+                      {togglingId === coupon.id
+                        ? 'Updating...'
+                        : coupon.is_active
+                          ? 'Disable'
+                          : 'Enable'}
+                    </button>
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                    Valid {new Date(coupon.valid_from).toLocaleDateString()} –{' '}
-                    {new Date(coupon.valid_until).toLocaleDateString()} • Used {coupon.current_uses}
-                    {coupon.max_total_uses ? ` / ${coupon.max_total_uses}` : ''}
-                  </div>
-                </div>
-                <div className="catalog-card-actions">
-                  <button type="button" className="btn btn-outline" onClick={() => openModal(coupon)}>
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={async () => {
-                      const updated = await updateAdminCoupon({
-                        id: coupon.id,
-                        is_active: !coupon.is_active,
-                      });
-                      setCoupons((prev) => prev.map((c) => (c.id === coupon.id ? updated : c)));
-                    }}>
-                    {coupon.is_active ? 'Disable' : 'Enable'}
-                  </button>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
 
         {modalOpen ? (
           <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Coupon Form">
-            <form className="modal-panel" onSubmit={handleSave}>
+            <form className="modal-panel" onSubmit={handleSave} style={{ gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h2 style={{ margin: 0, fontSize: 19 }}>
+                <h2 style={{ margin: 0, fontSize: 18 }}>
                   {editingCoupon ? `Edit Coupon • ${editingCoupon.code}` : 'Create Coupon'}
                 </h2>
                 <button
@@ -242,15 +475,41 @@ export default function CouponsManagementPage() {
                 </button>
               </div>
 
+              {!editingCoupon ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    Presets:
+                  </span>
+                  {COUPON_PRESETS.map((preset) => (
+                    <button
+                      key={preset.code}
+                      type="button"
+                      className="btn btn-outline"
+                      style={{ minHeight: 28, padding: '3px 10px', fontSize: 12 }}
+                      onClick={() => applyPreset(preset)}>
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
               {formError ? (
-                <div role="alert" style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}>
+                <div
+                  role="alert"
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 10,
+                    background: 'var(--danger-soft)',
+                    color: 'var(--danger)',
+                    fontSize: 13,
+                    fontWeight: 600,
+                  }}>
                   {formError}
                 </div>
               ) : null}
 
               <div className="order-meta-grid">
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
-                  Coupon Code
+                <SettingsField label="Coupon Code" required>
                   <input
                     type="text"
                     className="input"
@@ -258,9 +517,8 @@ export default function CouponsManagementPage() {
                     onChange={(e) => setCode(e.target.value.toUpperCase())}
                     placeholder="WELCOME20"
                   />
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
-                  Title
+                </SettingsField>
+                <SettingsField label="Title" required>
                   <input
                     type="text"
                     className="input"
@@ -268,12 +526,11 @@ export default function CouponsManagementPage() {
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="20% Off First Order"
                   />
-                </label>
+                </SettingsField>
               </div>
 
               <div className="order-meta-grid">
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
-                  Discount Type
+                <SettingsField label="Discount Type">
                   <select
                     className="select"
                     value={discountType}
@@ -281,75 +538,73 @@ export default function CouponsManagementPage() {
                     <option value="percentage">Percentage (%)</option>
                     <option value="flat_paise">Flat Discount (INR)</option>
                   </select>
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
-                  {discountType === 'percentage' ? 'Percentage (%)' : 'Discount Amount (INR)'}
-                  <input
+                </SettingsField>
+                <SettingsField
+                  label={discountType === 'percentage' ? 'Percentage (%)' : 'Discount Amount (INR)'}
+                  required>
+                  <AdornedInput
+                    prefix={discountType === 'flat_paise' ? '₹' : undefined}
+                    suffix={discountType === 'percentage' ? '%' : undefined}
                     type="text"
-                    className="input"
                     value={discountInput}
                     onChange={(e) => setDiscountInput(e.target.value)}
                     placeholder={discountType === 'percentage' ? '15' : '50.00'}
                   />
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
-                  Min Order (INR)
-                  <input
+                </SettingsField>
+                <SettingsField label="Min Order (INR)">
+                  <AdornedInput
+                    prefix="₹"
                     type="text"
-                    className="input"
                     value={minOrderInr}
                     onChange={(e) => setMinOrderInr(e.target.value)}
                   />
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
-                  Max Discount Cap (Optional INR)
-                  <input
-                    type="text"
-                    className="input"
-                    value={maxDiscountInr}
-                    onChange={(e) => setMaxDiscountInr(e.target.value)}
-                  />
-                </label>
+                </SettingsField>
+                {discountType === 'percentage' ? (
+                  <SettingsField label="Max Discount Cap (Optional INR)">
+                    <AdornedInput
+                      prefix="₹"
+                      type="text"
+                      placeholder="No cap"
+                      value={maxDiscountInr}
+                      onChange={(e) => setMaxDiscountInr(e.target.value)}
+                    />
+                  </SettingsField>
+                ) : null}
               </div>
 
+              <CouponOfferPreview
+                discountType={discountType}
+                discountInput={discountInput}
+                minOrderInr={minOrderInr}
+                maxDiscountInr={maxDiscountInr}
+              />
+
               <div className="order-meta-grid">
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
-                  Valid From
+                <SettingsField label="Valid From">
                   <input
                     type="date"
                     className="input"
                     value={validFrom}
                     onChange={(e) => setValidFrom(e.target.value)}
                   />
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
-                  Valid Until
+                </SettingsField>
+                <SettingsField label="Valid Until">
                   <input
                     type="date"
                     className="input"
                     value={validUntil}
                     onChange={(e) => setValidUntil(e.target.value)}
                   />
-                </label>
+                </SettingsField>
               </div>
 
-              <div className="checkbox-row">
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input
-                    type="checkbox"
-                    checked={isPublic}
-                    onChange={(e) => setIsPublic(e.target.checked)}
-                  />
-                  Show publicly in Customer App Offers
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input
-                    type="checkbox"
-                    checked={isActive}
-                    onChange={(e) => setIsActive(e.target.checked)}
-                  />
-                  Active
-                </label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <SettingToggle
+                  label="Show publicly in Customer App Offers"
+                  checked={isPublic}
+                  onChange={setIsPublic}
+                />
+                <SettingToggle label="Active" checked={isActive} onChange={setIsActive} />
               </div>
 
               <div className="modal-actions">

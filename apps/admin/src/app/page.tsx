@@ -1,6 +1,6 @@
 'use client';
 
-import { RefreshCw } from 'lucide-react';
+import { ArrowRight, Bell, RefreshCw, Truck, UtensilsCrossed } from 'lucide-react';
 import Link from 'next/link';
 import React, { useCallback, useEffect, useState } from 'react';
 
@@ -33,6 +33,17 @@ const EMPTY_STATS: DashboardStats = {
 };
 
 let dashboardChannelSeq = 0;
+
+function formatTimeAgo(iso: string): string {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(diffMs) || diffMs < 0) return 'Just now';
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
 
 export default function AdminDashboardPage() {
   const { staffProfile } = useAdminAuth();
@@ -97,17 +108,41 @@ export default function AdminDashboardPage() {
     };
   }, [loadSummary, staffProfile]);
 
-  const kpis = [
-    { label: 'Total Orders Today', value: stats.totalOrdersToday },
-    { label: 'New Orders', value: stats.newOrders },
-    { label: 'Accepted Orders', value: stats.acceptedOrders },
-    { label: 'Preparing Orders', value: stats.preparingOrders },
-    { label: 'Ready for Pickup', value: stats.readyForPickupOrders },
-    { label: 'Out for Delivery', value: stats.outForDeliveryOrders },
-    { label: 'Delivered Orders', value: stats.deliveredOrders },
-    { label: 'Cancelled Orders', value: stats.cancelledOrders },
-    { label: 'Total COD Orders', value: stats.totalCodOrders },
+  const isAdmin = staffProfile?.role === 'admin';
+
+  const kpis: Array<{
+    label: string;
+    value: number;
+    href: string;
+    highlight?: boolean;
+  }> = [
+    { label: 'Total Orders Today', value: stats.totalOrdersToday, href: '/orders' },
+    { label: 'New Orders', value: stats.newOrders, href: '/orders', highlight: stats.newOrders > 0 },
+    { label: 'Accepted Orders', value: stats.acceptedOrders, href: '/orders' },
+    { label: 'Preparing Orders', value: stats.preparingOrders, href: '/orders' },
+    {
+      label: 'Ready for Pickup',
+      value: stats.readyForPickupOrders,
+      href: isAdmin ? '/deliveries' : '/orders',
+      highlight: stats.readyForPickupOrders > 0,
+    },
+    {
+      label: 'Out for Delivery',
+      value: stats.outForDeliveryOrders,
+      href: isAdmin ? '/deliveries' : '/orders',
+    },
+    { label: 'Delivered Orders', value: stats.deliveredOrders, href: '/orders' },
+    { label: 'Cancelled Orders', value: stats.cancelledOrders, href: '/orders' },
+    { label: 'Total COD Orders', value: stats.totalCodOrders, href: '/orders' },
   ];
+
+  const attentionItems: string[] = [];
+  if (stats.newOrders > 0) {
+    attentionItems.push(`${stats.newOrders} new ${stats.newOrders === 1 ? 'order' : 'orders'}`);
+  }
+  if (stats.readyForPickupOrders > 0) {
+    attentionItems.push(`${stats.readyForPickupOrders} ready for pickup`);
+  }
 
   return (
     <AdminGuard>
@@ -125,9 +160,6 @@ export default function AdminDashboardPage() {
                 </span>
               ) : null}
             </div>
-            <p className="page-subtitle">
-              Real-time overview of kitchen queue, deliveries, and Cash on Delivery orders.
-            </p>
           </div>
           <div className="page-header-actions">
             <button
@@ -140,6 +172,18 @@ export default function AdminDashboardPage() {
               <RefreshCw size={15} />
               <span>Refresh</span>
             </button>
+            {isAdmin ? (
+              <>
+                <Link href="/deliveries" className="btn btn-outline">
+                  <Truck size={15} />
+                  <span>Deliveries</span>
+                </Link>
+                <Link href="/menu" className="btn btn-outline">
+                  <UtensilsCrossed size={15} />
+                  <span>Menu</span>
+                </Link>
+              </>
+            ) : null}
             <Link href="/orders" className="btn btn-primary">
               Manage Orders
             </Link>
@@ -166,15 +210,64 @@ export default function AdminDashboardPage() {
         ) : null}
 
         {loading ? (
-          <div className="card">Loading live restaurant metrics...</div>
+          <div className="card">Loading live metrics...</div>
         ) : (
           <>
-            <section className="kpi-grid" aria-label="Dashboard Statistics">
+            {attentionItems.length > 0 ? (
+              <div
+                className="card"
+                aria-label="Action Needed"
+                style={{
+                  background: 'var(--primary-soft)',
+                  borderColor: '#f3c8b2',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  padding: '10px 14px',
+                }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Bell size={16} color="var(--primary)" />
+                  <strong style={{ fontSize: 13 }}>{attentionItems.join(' • ')}</strong>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {stats.newOrders > 0 ? (
+                    <Link
+                      href="/orders"
+                      className="btn btn-primary"
+                      style={{ minHeight: 30, padding: '4px 12px', fontSize: 12 }}>
+                      <span>Accept Orders</span>
+                      <ArrowRight size={13} />
+                    </Link>
+                  ) : null}
+                  {isAdmin && stats.readyForPickupOrders > 0 ? (
+                    <Link
+                      href="/deliveries"
+                      className="btn btn-outline"
+                      style={{ minHeight: 30, padding: '4px 12px', fontSize: 12 }}>
+                      <span>Assign Rider</span>
+                      <ArrowRight size={13} />
+                    </Link>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            <section className="kpi-grid kpi-grid-3" aria-label="Dashboard Statistics">
               {kpis.map((item) => (
-                <div key={item.label} className="card kpi-card">
+                <Link
+                  key={item.label}
+                  href={item.href}
+                  className="card kpi-card kpi-card-link"
+                  style={
+                    item.highlight
+                      ? { background: 'var(--primary-soft)', borderColor: '#f3c8b2' }
+                      : undefined
+                  }>
                   <span className="kpi-label">{item.label}</span>
                   <span className="kpi-value">{item.value}</span>
-                </div>
+                </Link>
               ))}
             </section>
 
@@ -190,19 +283,20 @@ export default function AdminDashboardPage() {
                 <Link
                   href="/orders"
                   style={{ fontSize: 13, fontWeight: 700, color: 'var(--primary)' }}>
-                  View All Orders →
+                  View All →
                 </Link>
               </div>
 
               {recentOrders.length === 0 ? (
                 <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)' }}>
-                  No orders recorded yet. New customer orders will appear here automatically.
+                  No orders yet.
                 </p>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {recentOrders.map((order) => (
-                    <div
+                    <Link
                       key={order.id}
+                      href="/orders"
                       style={{
                         display: 'flex',
                         flexWrap: 'wrap',
@@ -213,7 +307,12 @@ export default function AdminDashboardPage() {
                         borderBottom: '1px solid var(--border)',
                       }}>
                       <div>
-                        <div style={{ fontWeight: 700, fontSize: 14 }}>{order.order_number}</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontWeight: 700, fontSize: 14 }}>{order.order_number}</span>
+                          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                            {formatTimeAgo(order.placed_at || order.created_at)}
+                          </span>
+                        </div>
                         <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                           {order.customer_name} • {PAYMENT_METHOD_TEXT[order.payment_method]} (
                           {PAYMENT_STATUS_TEXT[order.payment_status] ?? order.payment_status})
@@ -227,7 +326,7 @@ export default function AdminDashboardPage() {
                           {WORKFLOW_STATUS_LABELS[order.status]}
                         </span>
                       </div>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               )}

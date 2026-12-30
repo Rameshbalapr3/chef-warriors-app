@@ -185,9 +185,20 @@ describe('Admin Delivery Management UI', () => {
       });
     });
 
-    // Switch to Delivery Staff tab
+    // Switch to Delivery Staff tab & filter by availability
     fireEvent.click(screen.getByRole('button', { name: /Delivery Staff \(2\)/i }));
     expect(screen.getByText('Vikram Rider')).toBeInTheDocument();
     expect(screen.getByText('Arjun Rider')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Available \(1\)/i }));
+    expect(screen.getByText('Vikram Rider')).toBeInTheDocument();
+    expect(screen.queryByText('Arjun Rider')).not.toBeInTheDocument();
+
+    // Clicking Awaiting Assignment KPI switches back to awaiting queue with Call Customer link
+    fireEvent.click(screen.getByRole('button', { name: /Awaiting Assignment 1 Ready for pickup/i }));
+    expect(screen.getByRole('link', { name: /Call Customer/i })).toHaveAttribute(
+      'href',
+      'tel:+919900000002',
+    );
   });
 });

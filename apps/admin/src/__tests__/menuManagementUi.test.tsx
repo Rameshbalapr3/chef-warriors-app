@@ -183,10 +183,68 @@ describe('Menu Management & Coupon UI', () => {
     expect(screen.getByText('No menu products found')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: '' } });
 
-    // Delete product
+    // Dietary filter works
+    fireEvent.change(screen.getByLabelText('Filter by dietary type'), {
+      target: { value: 'non_veg' },
+    });
+    expect(screen.getByText('No menu products found')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter by dietary type'), { target: { value: 'all' } });
+
+    // Duplicate opens prefilled Add Product dialog
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate Herb Grilled Paneer Bowl' }));
+    expect(screen.getByRole('dialog', { name: 'Add Product' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Product Name')).toHaveValue('Herb Grilled Paneer Bowl Copy');
+    fireEvent.click(screen.getByRole('button', { name: 'Close product form' }));
+
+    // Bulk selection toggles availability
+    fireEvent.click(screen.getByLabelText('Select Herb Grilled Paneer Bowl'));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark Unavailable' }));
+    await waitFor(() =>
+      expect(catalogService.updateAdminProduct).toHaveBeenCalledWith(sampleProduct.id, {
+        is_available: false,
+      }),
+    );
+
+    // Safe 2-click delete product
     fireEvent.click(screen.getByRole('button', { name: 'Delete Herb Grilled Paneer Bowl' }));
+    expect(catalogService.deleteAdminProduct).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }));
     await waitFor(() =>
       expect(catalogService.deleteAdminProduct).toHaveBeenCalledWith(sampleProduct.id),
+    );
+  });
+
+  it('shows dish count and supports reordering categories safely', async () => {
+    const secondCategory: AdminCategory = {
+      ...sampleCategory,
+      id: '11111111-1111-4111-8111-111111111112',
+      name: 'Biryani',
+      slug: 'biryani',
+      sort_order: 2,
+    };
+    (catalogService.fetchAdminCatalog as jest.Mock).mockResolvedValue({
+      categories: [sampleCategory, secondCategory],
+      products: [sampleProduct],
+    });
+    (catalogService.updateAdminCategory as jest.Mock).mockImplementation(async (input) => ({
+      ...(input.id === sampleCategory.id ? sampleCategory : secondCategory),
+      ...input,
+    }));
+
+    render(<MenuManagementPage />);
+    await waitFor(() => expect(screen.getByText('Herb Grilled Paneer Bowl')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Categories (2)' }));
+    expect(screen.getByText(/1 dish • Order 1/i)).toBeInTheDocument();
+    expect(screen.getByText(/0 dishes • Order 2/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move Biryani up' }));
+    await waitFor(() =>
+      expect(catalogService.updateAdminCategory).toHaveBeenCalledWith({
+        id: secondCategory.id,
+        sort_order: 1,
+      }),
     );
   });
 
@@ -198,11 +256,26 @@ describe('Menu Management & Coupon UI', () => {
       discount_type: 'flat_paise',
       discount_value: 5000,
     });
+    (catalogService.updateAdminCoupon as jest.Mock).mockImplementation(async (input) => ({
+      ...sampleCoupon,
+      ...input,
+    }));
 
     render(<CouponsManagementPage />);
     await waitFor(() => expect(screen.getByText('DEVWELCOME')).toBeInTheDocument());
 
+    // Search filters coupon list cleanly
+    fireEvent.change(screen.getByLabelText('Search coupons'), { target: { value: 'NONE' } });
+    expect(screen.getByText(/No coupons match/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search coupons'), { target: { value: '' } });
+
+    // Open Create modal & test 1-click preset + live preview
     fireEvent.click(screen.getByRole('button', { name: 'Create Coupon' }));
+    fireEvent.click(screen.getByRole('button', { name: /10% Off \(Min ₹199\)/i }));
+    expect(screen.getByLabelText('Coupon Discount Preview')).toHaveTextContent(
+      /Customer saves ₹30 and pays ₹270/i,
+    );
+
     fireEvent.change(screen.getByLabelText('Coupon Code'), { target: { value: 'save50' } });
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Flat 50 Off' } });
     fireEvent.change(screen.getByLabelText('Discount Type'), { target: { value: 'flat_paise' } });
@@ -217,6 +290,14 @@ describe('Menu Management & Coupon UI', () => {
           discount_type: 'flat_paise',
           discount_value: 5000,
         }),
+      ),
+    );
+
+    // Disable toggle updates coupon status
+    fireEvent.click(screen.getAllByRole('button', { name: 'Disable' })[0]);
+    await waitFor(() =>
+      expect(catalogService.updateAdminCoupon).toHaveBeenCalledWith(
+        expect.objectContaining({ is_active: false }),
       ),
     );
   });

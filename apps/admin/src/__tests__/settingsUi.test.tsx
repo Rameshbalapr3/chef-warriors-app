@@ -2,9 +2,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
 import RestaurantSettingsPage from '@/app/settings/page';
+import { extractLatLngFromGoogleMapsUrl } from '@/components/settings/settingsHelpers';
 import type { AdminRestaurantSettings } from '@/lib/settingsValidation';
 import * as settingsService from '@/services/settingsService';
 import type { StaffProfile } from '@/types/admin';
+
+jest.setTimeout(15000);
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -112,12 +115,75 @@ describe('Admin Restaurant Settings Page', () => {
     expect(settingsService.fetchAdminRestaurantSettings).not.toHaveBeenCalled();
   });
 
-  it('renders all 6 settings sections, tracks unsaved changes, and saves validated configuration', async () => {
+  it('starts directly in the 4-step guided flow, guides incomplete setup, and saves cleanly', async () => {
+    (settingsService.fetchAdminRestaurantSettings as jest.Mock).mockResolvedValueOnce({
+      ...sampleSettings,
+      support_phone: null,
+      delivery_zones: [],
+      serviceable_postal_codes: [],
+    });
+
     render(<RestaurantSettingsPage />);
 
     await waitFor(() =>
       expect(screen.getByDisplayValue('Chef Warriors (Dev)')).toBeInTheDocument(),
     );
+
+    // Starts in Step 1 directly without clutter
+    expect(screen.getByText('Step 1: Your Hotel Details')).toBeInTheDocument();
+    expect(screen.getByText(/Next to finish \(3\/5 ready\)/i)).toBeInTheDocument();
+
+    // Fill phone & paste Google Maps link
+    fireEvent.change(screen.getByLabelText('Contact Phone'), {
+      target: { value: '+919876500001' },
+    });
+    fireEvent.change(screen.getByLabelText('Paste Google Maps Link (Optional)'), {
+      target: { value: 'https://www.google.com/maps/@13.0827,80.2707,17z' },
+    });
+    expect(screen.getByText(/Pin saved from link/i)).toBeInTheDocument();
+
+    // Step 2: Timings & quick preset
+    fireEvent.click(screen.getByRole('button', { name: /Next Step/i }));
+    expect(screen.getByText(/Step 2: Shop Open & Close Timings/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /All Days 8 AM – 10 PM/i }));
+    expect(screen.getByLabelText('Sunday open time')).toHaveValue('08:00');
+
+    // Step 3: Delivery & PINs
+    fireEvent.click(screen.getByRole('button', { name: /Next Step/i }));
+    expect(screen.getByText(/Step 3: Delivery & Area PIN Codes/i)).toBeInTheDocument();
+
+    // Step 4: Tax & Payment + live bill preview
+    fireEvent.click(screen.getByRole('button', { name: /Next Step/i }));
+    expect(screen.getByText(/Step 4: GST Bill & Cash on Delivery/i)).toBeInTheDocument();
+    const preview = screen.getByLabelText('Sample Customer Bill Preview');
+    expect(preview).toHaveTextContent('₹250.00');
+    fireEvent.click(screen.getByRole('button', { name: /5% GST Inside Price/i }));
+    expect(preview).toHaveTextContent('₹240.00');
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+    await waitFor(() =>
+      expect(settingsService.saveAdminRestaurantSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          support_phone: '+919876500001',
+          latitude: 13.0827,
+          longitude: 80.2707,
+          tax_rate_bps: 500,
+          tax_inclusive: true,
+        }),
+      ),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(/saved successfully/i);
+  });
+
+  it('supports switching to All Settings mode, tracking unsaved changes, discarding, and saving', async () => {
+    render(<RestaurantSettingsPage />);
+
+    await waitFor(() =>
+      expect(screen.getByDisplayValue('Chef Warriors (Dev)')).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'All Settings' }));
 
     expect(screen.getByText('1. Restaurant Profile')).toBeInTheDocument();
     expect(screen.getByText(/2\. Opening Hours/i)).toBeInTheDocument();
@@ -130,6 +196,14 @@ describe('Admin Restaurant Settings Page', () => {
     fireEvent.change(screen.getByLabelText('Restaurant Name'), {
       target: { value: 'Chef Warriors Kitchen' },
     });
+    expect(screen.getByText('Unsaved Changes')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Unsaved Changes')).not.toBeInTheDocument();
+    });
+    expect(screen.getByLabelText('Restaurant Name')).toHaveValue('Chef Warriors (Dev)');
+
     fireEvent.change(screen.getByLabelText('WhatsApp Support'), {
       target: { value: '+919876543210' },
     });
@@ -142,14 +216,12 @@ describe('Admin Restaurant Settings Page', () => {
     fireEvent.change(screen.getByLabelText(/Refund & Cancellation Policy/i), {
       target: { value: 'Refunds processed within 5 business days.' },
     });
-    expect(screen.getByText('Unsaved Changes')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
 
     await waitFor(() =>
       expect(settingsService.saveAdminRestaurantSettings).toHaveBeenCalledWith(
         expect.objectContaining({
-          name: 'Chef Warriors Kitchen',
           support_whatsapp: '+919876543210',
           privacy_policy_url: 'https://chefwarriors.example/privacy',
           terms_url: 'https://chefwarriors.example/terms',
@@ -159,5 +231,20 @@ describe('Admin Restaurant Settings Page', () => {
       ),
     );
     expect(screen.getByRole('status')).toHaveTextContent(/saved successfully/i);
+  });
+
+  it('extracts coordinates from Google Maps share URLs safely', () => {
+    expect(
+      extractLatLngFromGoogleMapsUrl('https://www.google.com/maps/@13.0827,80.2707,17z'),
+    ).toEqual({ lat: 13.0827, lng: 80.2707 });
+    expect(
+      extractLatLngFromGoogleMapsUrl('https://maps.google.com/?q=18.9322,72.8264'),
+    ).toEqual({ lat: 18.9322, lng: 72.8264 });
+    expect(
+      extractLatLngFromGoogleMapsUrl(
+        'https://www.google.com/maps/place/Kitchen/data=!3d12.9716!4d77.5946',
+      ),
+    ).toEqual({ lat: 12.9716, lng: 77.5946 });
+    expect(extractLatLngFromGoogleMapsUrl('https://example.com/not-a-map')).toBeNull();
   });
 });

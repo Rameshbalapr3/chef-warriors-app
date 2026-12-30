@@ -203,9 +203,25 @@ export function VariantsModal({
           onSubmit={handleSaveVariant}
           className="card"
           style={{ background: 'var(--surface-muted)', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <strong style={{ fontSize: 14 }}>
-            {editingId ? 'Edit Variant' : 'Add Variant'}
-          </strong>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <strong style={{ fontSize: 14 }}>
+              {editingId ? 'Edit Variant' : 'Add Variant'}
+            </strong>
+            {!editingId ? (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {['Half', 'Full', 'Small', 'Medium', 'Large'].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="btn btn-outline"
+                    style={{ minHeight: 26, padding: '2px 8px', fontSize: 11 }}
+                    onClick={() => setName(preset)}>
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
           <div className="order-meta-grid">
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 }}>
               Variant Name

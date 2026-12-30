@@ -2,6 +2,7 @@
 
 import {
   Clock,
+  ExternalLink,
   History,
   MapPin,
   Phone,
@@ -38,6 +39,7 @@ import {
 import type {
   AdminDeliveryItemSummary,
   DeliveryAssignmentHistoryEntry,
+  DeliveryAvailabilityStatus,
   DeliveryDashboardOverview,
   DeliveryStaffMember,
   DeliveryStatusHistoryEntry,
@@ -45,6 +47,7 @@ import type {
 } from '@/types/admin';
 
 type DeliveryTab = 'awaiting' | 'active' | 'staff' | 'completed' | 'failed';
+type StaffFilter = 'all' | DeliveryAvailabilityStatus;
 
 let deliveriesChannelSeq = 0;
 
@@ -82,12 +85,14 @@ export default function DeliveryManagementPage() {
   const { staffProfile } = useAdminAuth();
   const [overview, setOverview] = useState<DeliveryDashboardOverview>(EMPTY_OVERVIEW);
   const [activeTab, setActiveTab] = useState<DeliveryTab>('awaiting');
+  const [staffFilter, setStaffFilter] = useState<StaffFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [busyStaffId, setBusyStaffId] = useState<string | null>(null);
 
   // Assign / Reassign modal state
   const [assignModalItem, setAssignModalItem] = useState<AdminDeliveryItemSummary | null>(null);
@@ -170,6 +175,19 @@ export default function DeliveryManagementPage() {
     }
     return map;
   }, [overview.staffMembers]);
+
+  const filteredStaff = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return overview.staffMembers.filter((m) => {
+      if (staffFilter !== 'all' && m.availability_status !== staffFilter) return false;
+      if (!q) return true;
+      return (
+        m.full_name.toLowerCase().includes(q) ||
+        (m.phone ?? '').toLowerCase().includes(q) ||
+        (m.vehicle_number ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [overview.staffMembers, searchQuery, staffFilter]);
 
   const filterOrderItems = useCallback(
     (items: AdminDeliveryItemSummary[]) => {
@@ -292,6 +310,7 @@ export default function DeliveryManagementPage() {
   const handleToggleStaffActive = async (member: DeliveryStaffMember) => {
     setActionError(null);
     setActionSuccess(null);
+    setBusyStaffId(member.user_id);
     try {
       await updateDeliveryStaffStatus({
         userId: member.user_id,
@@ -303,6 +322,8 @@ export default function DeliveryManagementPage() {
       await loadOverview();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to update staff status.');
+    } finally {
+      setBusyStaffId(null);
     }
   };
 
@@ -314,14 +335,39 @@ export default function DeliveryManagementPage() {
     return [];
   }, [activeTab, filterOrderItems, overview]);
 
-  const kpis = [
-    { label: 'Available Drivers', value: overview.stats.availableStaff },
-    { label: 'Busy Drivers', value: overview.stats.busyStaff },
-    { label: 'Offline Drivers', value: overview.stats.offlineStaff },
-    { label: 'Awaiting Assignment', value: overview.stats.awaitingAssignment },
-    { label: 'Active Deliveries', value: overview.stats.activeDeliveries },
-    { label: 'Completed Deliveries', value: overview.stats.completedDeliveries },
-    { label: 'Failed Deliveries', value: overview.stats.failedDeliveries },
+  const kpis: Array<{
+    label: string;
+    value: number;
+    sub: string;
+    tab: DeliveryTab;
+  }> = [
+    {
+      label: 'Available Drivers',
+      value: overview.stats.availableStaff,
+      sub: `${overview.stats.busyStaff} busy • ${overview.stats.offlineStaff} offline`,
+      tab: 'staff',
+    },
+    {
+      label: 'Awaiting Assignment',
+      value: overview.stats.awaitingAssignment,
+      sub: overview.stats.awaitingAssignment > 0 ? 'Ready for pickup' : 'Queue clear',
+      tab: 'awaiting',
+    },
+    {
+      label: 'Active Deliveries',
+      value: overview.stats.activeDeliveries,
+      sub: 'Out with drivers',
+      tab: 'active',
+    },
+    {
+      label: 'Completed',
+      value: overview.stats.completedDeliveries,
+      sub:
+        overview.stats.failedDeliveries > 0
+          ? `${overview.stats.failedDeliveries} failed`
+          : 'No failures',
+      tab: 'completed',
+    },
   ];
 
   return (
@@ -330,9 +376,7 @@ export default function DeliveryManagementPage() {
         <div className="page-header">
           <div>
             <h1 className="page-title">Delivery Management</h1>
-            <p className="page-subtitle">
-              Assign available delivery partners, track live handoffs, and monitor driver GPS status.
-            </p>
+            <p className="page-subtitle">Assign riders and track deliveries.</p>
           </div>
           <div className="page-header-actions">
             <button
@@ -348,13 +392,19 @@ export default function DeliveryManagementPage() {
           </div>
         </div>
 
-        {/* KPI Overview */}
+        {/* Balanced 4-Card Summary */}
         <section className="kpi-grid" aria-label="Delivery Fleet & Queue Metrics">
           {kpis.map((item) => (
-            <div key={item.label} className="card kpi-card">
+            <button
+              key={item.label}
+              type="button"
+              className="card kpi-card"
+              style={{ textAlign: 'left', cursor: 'pointer' }}
+              onClick={() => setActiveTab(item.tab)}>
               <span className="kpi-label">{item.label}</span>
               <span className="kpi-value">{item.value}</span>
-            </div>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{item.sub}</span>
+            </button>
           ))}
         </section>
 
@@ -392,6 +442,7 @@ export default function DeliveryManagementPage() {
 
         {actionSuccess ? (
           <div
+            role="status"
             className="card"
             style={{
               background: 'var(--success-soft)',
@@ -438,8 +489,11 @@ export default function DeliveryManagementPage() {
             <input
               type="search"
               className="input"
+              aria-label="Search deliveries"
               style={{ paddingLeft: 32 }}
-              placeholder="Search order # or driver..."
+              placeholder={
+                activeTab === 'staff' ? 'Search driver or plate...' : 'Search order # or driver...'
+              }
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -447,63 +501,110 @@ export default function DeliveryManagementPage() {
         </div>
 
         {loading ? (
-          <div className="card">Loading delivery dispatch board...</div>
+          <div className="card">Loading deliveries...</div>
         ) : activeTab === 'staff' ? (
           <div className="orders-grid">
-            <div className="card" style={{ background: 'var(--surface-muted)', fontSize: 13, color: 'var(--text-secondary)' }}>
-              Delivery Staff accounts (canonical <code>driver</code> role) are provisioned initially in Supabase Dashboard. Manage operational active status and vehicle details below.
-            </div>
+            {overview.staffMembers.length > 0 ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {(['all', 'available', 'busy', 'offline'] as const).map((status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    className={`settings-tab-pill ${staffFilter === status ? 'active' : ''}`}
+                    onClick={() => setStaffFilter(status)}>
+                    {status === 'all'
+                      ? `All (${overview.staffMembers.length})`
+                      : `${AVAILABILITY_LABELS[status]} (${overview.staffMembers.filter((m) => m.availability_status === status).length})`}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
             {overview.staffMembers.length === 0 ? (
               <div className="card" style={{ color: 'var(--text-secondary)' }}>
-                No delivery staff found yet. Assign the <code>driver</code> role to an account in Supabase Dashboard to manage them here.
+                No delivery staff added yet.
+              </div>
+            ) : filteredStaff.length === 0 ? (
+              <div className="card" style={{ color: 'var(--text-secondary)' }}>
+                No delivery staff match your filter.
               </div>
             ) : (
-              overview.staffMembers.map((member) => (
-                <div key={member.user_id} className="card catalog-card-row">
-                  <div className="catalog-card-info" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: 16 }}>{member.full_name}</strong>
-                      <span className={`badge badge-${AVAILABILITY_TONE[member.availability_status]}`}>
-                        {AVAILABILITY_LABELS[member.availability_status]}
-                      </span>
-                      {!member.is_active ? <span className="badge badge-danger">Inactive</span> : null}
+              filteredStaff.map((member) => {
+                const isBusy = busyStaffId === member.user_id;
+                const hasCoords =
+                  member.current_latitude != null && member.current_longitude != null;
+
+                return (
+                  <div key={member.user_id} className="card catalog-card-row">
+                    <div
+                      className="catalog-card-info"
+                      style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: 16 }}>{member.full_name}</strong>
+                        <span className={`badge badge-${AVAILABILITY_TONE[member.availability_status]}`}>
+                          {AVAILABILITY_LABELS[member.availability_status]}
+                        </span>
+                        {!member.is_active ? <span className="badge badge-danger">Inactive</span> : null}
+                      </div>
+                      <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                        {member.phone ?? 'No phone'} • {member.vehicle_type || 'No vehicle'}
+                        {member.vehicle_number ? ` (${member.vehicle_number})` : ''}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <span>
+                          {member.location_updated_at
+                            ? `Last GPS: ${new Date(member.location_updated_at).toLocaleTimeString()}`
+                            : 'No GPS ping yet'}
+                        </span>
+                        {hasCoords ? (
+                          <a
+                            href={`https://www.google.com/maps?q=${member.current_latitude},${member.current_longitude}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: 'var(--primary)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <ExternalLink size={12} />
+                            Open Map
+                          </a>
+                        ) : null}
+                      </div>
                     </div>
-                    <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                      {member.email ?? 'No email'} • {member.phone ?? 'No phone'}
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      Vehicle: {member.vehicle_type || 'Unset'} {member.vehicle_number ? `(${member.vehicle_number})` : ''}
-                      {member.location_updated_at
-                        ? ` • Last GPS: ${new Date(member.location_updated_at).toLocaleString()}`
-                        : ' • No GPS ping yet'}
+                    <div className="catalog-card-actions">
+                      {member.phone ? (
+                        <a href={`tel:${member.phone}`} className="btn btn-outline">
+                          <Phone size={14} />
+                          <span>Call</span>
+                        </a>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        disabled={isBusy}
+                        onClick={() => {
+                          setActionError(null);
+                          setEditVehicleType(member.vehicle_type || 'Scooter');
+                          setEditVehicleNumber(member.vehicle_number || '');
+                          setEditingStaff(member);
+                        }}>
+                        Edit Vehicle
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        disabled={isBusy}
+                        onClick={() => void handleToggleStaffActive(member)}>
+                        {member.is_active ? 'Deactivate' : 'Activate'}
+                      </button>
                     </div>
                   </div>
-                  <div className="catalog-card-actions">
-                    <button
-                      type="button"
-                      className="btn btn-outline"
-                      onClick={() => {
-                        setActionError(null);
-                        setEditVehicleType(member.vehicle_type || 'Scooter');
-                        setEditVehicleNumber(member.vehicle_number || '');
-                        setEditingStaff(member);
-                      }}>
-                      Edit Vehicle
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-outline"
-                      onClick={() => void handleToggleStaffActive(member)}>
-                      {member.is_active ? 'Deactivate' : 'Activate'}
-                    </button>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         ) : visibleList.length === 0 ? (
           <div className="card" style={{ color: 'var(--text-secondary)' }}>
-            No deliveries in this queue right now.
+            {searchQuery.trim()
+              ? 'No deliveries match your search.'
+              : 'No deliveries in this queue right now.'}
           </div>
         ) : (
           <div className="orders-grid">
@@ -518,6 +619,10 @@ export default function DeliveryManagementPage() {
                 Boolean(assignment) &&
                 assignment!.status !== 'delivered' &&
                 assignment!.status !== 'cancelled';
+              const addrLat = order.address_snapshot.latitude;
+              const addrLng = order.address_snapshot.longitude;
+              const hasAddressCoords =
+                addrLat != null && addrLng != null && Number.isFinite(addrLat) && Number.isFinite(addrLng);
 
               return (
                 <article key={order.id} className="card order-card">
@@ -557,7 +662,21 @@ export default function DeliveryManagementPage() {
                       <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
                         <MapPin size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
                         {formatOrderAddress(item)}
+                        {hasAddressCoords ? (
+                          <a
+                            href={`https://www.google.com/maps?q=${addrLat},${addrLng}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ marginLeft: 8, color: 'var(--primary)', fontWeight: 700, fontSize: 12 }}>
+                            Map
+                          </a>
+                        ) : null}
                       </div>
+                      {order.address_snapshot.delivery_instructions ? (
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                          Note: {order.address_snapshot.delivery_instructions}
+                        </div>
+                      ) : null}
                     </div>
 
                     <div>
@@ -568,13 +687,13 @@ export default function DeliveryManagementPage() {
                         <Clock size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
                         {item.computed_distance_km !== null
                           ? `${item.computed_distance_km} km • ~${item.computed_eta_minutes ?? '--'} mins`
-                          : 'Coordinates unavailable (address pin unset)'}
+                          : 'Distance unavailable'}
                       </div>
                     </div>
 
                     <div>
                       <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)' }}>
-                        ASSIGNED PARTNER &amp; LIVE GPS
+                        ASSIGNED PARTNER
                       </div>
                       <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
                         <Truck size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
@@ -583,9 +702,18 @@ export default function DeliveryManagementPage() {
                           : assignment?.driver_name_snapshot ?? 'Not assigned yet'}
                       </div>
                       {item.latest_location ? (
-                        <div style={{ fontSize: 12, color: 'var(--success)', marginTop: 2 }}>
-                          GPS: {item.latest_location.latitude.toFixed(4)}, {item.latest_location.longitude.toFixed(4)} •{' '}
-                          {new Date(item.latest_location.recorded_at).toLocaleTimeString()}
+                        <div style={{ fontSize: 12, color: 'var(--success)', marginTop: 2, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span>
+                            GPS updated {new Date(item.latest_location.recorded_at).toLocaleTimeString()}
+                          </span>
+                          <a
+                            href={`https://www.google.com/maps?q=${item.latest_location.latitude},${item.latest_location.longitude}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: 'var(--primary)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <ExternalLink size={11} />
+                            Open Map
+                          </a>
                         </div>
                       ) : null}
                       {assignment?.rejection_reason ? (
@@ -611,6 +739,12 @@ export default function DeliveryManagementPage() {
                         <History size={14} />
                         <span>History &amp; GPS</span>
                       </button>
+                      {order.customer_phone ? (
+                        <a href={`tel:${order.customer_phone}`} className="btn btn-outline">
+                          <Phone size={14} />
+                          <span>Call Customer</span>
+                        </a>
+                      ) : null}
                       {driverMember?.phone ? (
                         <a href={`tel:${driverMember.phone}`} className="btn btn-outline">
                           <Phone size={14} />
@@ -661,12 +795,13 @@ export default function DeliveryManagementPage() {
                     {assignModalItem.assignment?.driver_id ? 'Reassign' : 'Assign'} Delivery Partner
                   </h2>
                   <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>
-                    Order {assignModalItem.order.order_number} • {formatOrderAddress(assignModalItem)}
+                    {assignModalItem.order.order_number} • {formatOrderAddress(assignModalItem)}
                   </p>
                 </div>
                 <button
                   type="button"
                   className="btn btn-outline"
+                  aria-label="Close assign modal"
                   onClick={() => setAssignModalItem(null)}
                   style={{ padding: '6px 8px' }}>
                   <X size={16} />
@@ -675,18 +810,18 @@ export default function DeliveryManagementPage() {
 
               {assignModalItem.computed_distance_km !== null ? (
                 <div className="card" style={{ background: 'var(--surface-muted)', padding: 10, fontSize: 13 }}>
-                  Estimated Distance: <strong>{assignModalItem.computed_distance_km} km</strong> • ETA:{' '}
+                  Distance: <strong>{assignModalItem.computed_distance_km} km</strong> • ETA:{' '}
                   <strong>~{assignModalItem.computed_eta_minutes} mins</strong>
                 </div>
               ) : null}
 
               <div>
                 <label style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>
-                  Available Delivery Staff ({availableDrivers.length})
+                  Available Drivers ({availableDrivers.length})
                 </label>
                 {availableDrivers.length === 0 ? (
                   <div style={{ fontSize: 13, color: 'var(--danger)' }}>
-                    No available delivery partners online right now. Ensure a driver toggles Available in the mobile app.
+                    No drivers available ({overview.stats.busyStaff} busy, {overview.stats.offlineStaff} offline).
                   </div>
                 ) : (
                   <select
@@ -706,14 +841,14 @@ export default function DeliveryManagementPage() {
 
               <div>
                 <label style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>
-                  Dispatch Instructions (Optional)
+                  Instructions (Optional)
                 </label>
                 <textarea
                   className="textarea"
                   rows={2}
                   value={assignNotes}
                   onChange={(e) => setAssignNotes(e.target.value)}
-                  placeholder="Gate code, fragile items, hot bag note..."
+                  placeholder="Gate code, hot bag note..."
                 />
               </div>
 
@@ -753,14 +888,14 @@ export default function DeliveryManagementPage() {
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 6 }}>
-                  Cancellation Reason (Required)
+                  Reason
                 </label>
                 <textarea
                   className="textarea"
                   rows={3}
                   value={cancelReason}
                   onChange={(e) => setCancelReason(e.target.value)}
-                  placeholder="e.g., Partner vehicle breakdown; reassigning."
+                  placeholder="e.g., Vehicle issue; reassigning."
                   required
                 />
               </div>
@@ -781,12 +916,7 @@ export default function DeliveryManagementPage() {
           <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Edit Delivery Vehicle">
             <form className="modal-panel" onSubmit={(e) => void handleSaveStaffVehicle(e)}>
               <div className="modal-head">
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 18 }}>Edit Vehicle — {editingStaff.full_name}</h2>
-                  <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>
-                    Update vehicle details for this Delivery Staff account.
-                  </p>
-                </div>
+                <h2 style={{ margin: 0, fontSize: 18 }}>Edit Vehicle — {editingStaff.full_name}</h2>
                 <button
                   type="button"
                   className="btn btn-outline"
@@ -845,14 +975,9 @@ export default function DeliveryManagementPage() {
           <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Delivery Audit History">
             <div className="modal-panel">
               <div className="modal-head">
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 18 }}>
-                    Delivery Audit — {historyModal.item.order.order_number}
-                  </h2>
-                  <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>
-                    Immutable status transitions, assignment events, and recent GPS pings.
-                  </p>
-                </div>
+                <h2 style={{ margin: 0, fontSize: 18 }}>
+                  History — {historyModal.item.order.order_number}
+                </h2>
                 <button
                   type="button"
                   className="btn btn-outline"
@@ -863,15 +988,14 @@ export default function DeliveryManagementPage() {
               </div>
 
               <div>
-                <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Delivery Status Timeline</h3>
+                <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Timeline</h3>
                 {historyModal.statusHistory.length === 0 ? (
-                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No status events yet.</p>
+                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No events yet.</p>
                 ) : (
                   <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, display: 'grid', gap: 6 }}>
                     {historyModal.statusHistory.map((h) => (
                       <li key={h.id}>
-                        <strong>{h.new_status}</strong> ({h.actor_role}) —{' '}
-                        {new Date(h.created_at).toLocaleString()}
+                        <strong>{h.new_status}</strong> — {new Date(h.created_at).toLocaleString()}
                         {h.note ? ` • ${h.note}` : ''}
                       </li>
                     ))}
@@ -880,16 +1004,16 @@ export default function DeliveryManagementPage() {
               </div>
 
               <div>
-                <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Assignment History</h3>
+                <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Assignments</h3>
                 {historyModal.assignmentHistory.length === 0 ? (
-                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No assignment records yet.</p>
+                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No records yet.</p>
                 ) : (
                   <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, display: 'grid', gap: 6 }}>
                     {historyModal.assignmentHistory.map((a) => (
                       <li key={a.id}>
-                        <strong>{a.action.toUpperCase()}</strong> ({a.actor_role}) —{' '}
+                        <strong>{a.action.toUpperCase()}</strong> —{' '}
                         {new Date(a.created_at).toLocaleString()}
-                        {a.reason ? ` • Reason: ${a.reason}` : ''}
+                        {a.reason ? ` • ${a.reason}` : ''}
                       </li>
                     ))}
                   </ul>
@@ -897,16 +1021,21 @@ export default function DeliveryManagementPage() {
               </div>
 
               <div>
-                <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Recent GPS Pings</h3>
+                <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Recent GPS</h3>
                 {historyModal.recentLocations.length === 0 ? (
-                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No GPS coordinates logged yet.</p>
+                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No GPS pings yet.</p>
                 ) : (
                   <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, display: 'grid', gap: 4 }}>
                     {historyModal.recentLocations.slice(0, 6).map((loc) => (
                       <li key={loc.id}>
-                        {loc.latitude.toFixed(5)}, {loc.longitude.toFixed(5)} —{' '}
-                        {new Date(loc.recorded_at).toLocaleString()}
-                        {loc.accuracy_meters != null ? ` (±${Math.round(loc.accuracy_meters)}m)` : ''}
+                        {new Date(loc.recorded_at).toLocaleTimeString()} —{' '}
+                        <a
+                          href={`https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ color: 'var(--primary)', fontWeight: 700 }}>
+                          Open Map ({loc.latitude.toFixed(4)}, {loc.longitude.toFixed(4)})
+                        </a>
                       </li>
                     ))}
                   </ul>
