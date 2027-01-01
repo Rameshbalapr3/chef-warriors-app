@@ -56,6 +56,14 @@
         {
           "locationWhenInUsePermission": "Chef Warriors uses your GPS location only during active deliveries."
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class * extends androidx.work.InputMerger { <init>(); }\n-keep class * extends androidx.work.ListenableWorker { <init>(...); }\n-keep class androidx.work.impl.WorkDatabase_Impl { *; }"
+          }
+        }
       ]
     ],
     "experiments": {

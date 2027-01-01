@@ -35,3 +35,6 @@ apps/mobile/android/
 # Supabase local temp
 supabase/.branches/
 supabase/.temp/
+
+.vercel
+.env*
